@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Masuk — Akun Saya</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="login-wrap">
+    <div class="login-card">
+      <div class="login-header">
+        <img class="logo" src="assets/logo-simp.png" alt="SIMP" />
+        <h1>ADMINISTRASI GURU</h1>
+      </div>
+
+      <form id="loginForm" class="login-form" novalidate>
+        <div class="field">
+          <label for="email">Email</label>
+          <input
+            type="email"
+            id="email"
+            name="email"
+            placeholder="masukan alamat email"
+            autocomplete="email"
+            required
+          />
+          <span class="error" id="emailError"></span>
+        </div>
+
+        <div class="field">
+          <label for="password">Kata Sandi</label>
+          <div class="password-box">
+            <input
+              type="password"
+              id="password"
+              name="password"
+              placeholder="••••••••"
+              autocomplete="current-password"
+              required
+            />
+            <button
+              type="button"
+              class="toggle-pass"
+              id="togglePass"
+              aria-label="Tampilkan kata sandi"
+            >👁</button>
+          </div>
+          <span class="error" id="passwordError"></span>
+        </div>
+
+        <div class="row-between">
+          <label class="remember">
+            <input type="checkbox" id="remember" name="remember" />
+            <span>Ingat saya</span>
+          </label>
+        </div>
+
+        <button type="submit" class="btn-primary" id="submitBtn">Masuk</button>
+      </form>
+    </div>
+  </main>
+
+  <footer class="login-footer">© 2026 SMK Negeri 5 Banjarmasin</footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
