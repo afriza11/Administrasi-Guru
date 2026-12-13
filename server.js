@@ -14,6 +14,8 @@ const crypto = require("node:crypto");
 const db = require("./db");
 
 const PORT = process.env.PORT || 3000;
+// HOST opsional: set ke 127.0.0.1 bila di belakang reverse proxy (nginx/Caddy)
+const HOST = process.env.HOST || undefined;
 const ROOT = __dirname;
 
 // ---------------------------------------------------------------------------
@@ -216,12 +218,12 @@ function clearAttempts(ip) {
 // ---------------------------------------------------------------------------
 // Routing
 // ---------------------------------------------------------------------------
-function readBody(req) {
+function readBody(req, maxSize = 1e6) {
   return new Promise((resolve, reject) => {
     let data = "";
     req.on("data", (chunk) => {
       data += chunk;
-      if (data.length > 1e6) {
+      if (data.length > maxSize) {
         reject(new Error("Body terlalu besar"));
         req.destroy();
       }
@@ -311,6 +313,122 @@ function parseSiswa(body) {
     tahun, nis, nisn, nama, jk, kelas, tempat_lahir, tanggal_lahir, agama, alamat, nama_ayah, nama_ibu,
     fieldErrors,
   };
+}
+
+// Pilihan status & koordinasi untuk halaman Guru Wali
+const PENANGANAN_STATUS = ["Selesai", "Pemantauan", "Eskalasi Wali Kelas", "Rujukan BK", "Panggilan Orang Tua"];
+const PENANGANAN_KOORDINASI = ["Mandiri", "Wali Kelas", "Guru BK", "Orang Tua", "Waka Kesiswaan"];
+
+// Validasi & normalisasi data penanganan (Guru Wali)
+function parsePenanganan(body) {
+  const tanggal = String(body.tanggal || "").trim();
+  const siswa_id = Number(body.siswa_id);
+  const aspek = String(body.aspek || "").trim();
+  const permasalahan = String(body.permasalahan || "").trim();
+  const arahan = String(body.arahan || "").trim();
+  const batas_waktu = String(body.batas_waktu || "").trim();
+  const status = String(body.status || "Pemantauan").trim();
+  const koordinasi = String(body.koordinasi || "").trim();
+  const keterangan = String(body.keterangan || "").trim();
+
+  const fieldErrors = {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
+  if (!Number.isInteger(siswa_id) || siswa_id <= 0) fieldErrors.siswa_id = "Pilih siswa.";
+  if (aspek.length > 200) fieldErrors.aspek = "Aspek maks 200 karakter.";
+  if (!permasalahan || permasalahan.length > 500) fieldErrors.permasalahan = "Permasalahan wajib diisi, maks 500 karakter.";
+  if (arahan.length > 500) fieldErrors.arahan = "Arahan maks 500 karakter.";
+  if (batas_waktu && !/^\d{4}-\d{2}-\d{2}$/.test(batas_waktu)) fieldErrors.batas_waktu = "Format batas waktu tidak valid.";
+  if (!PENANGANAN_STATUS.includes(status)) fieldErrors.status = "Pilih status yang sah.";
+  if (koordinasi && !PENANGANAN_KOORDINASI.includes(koordinasi)) fieldErrors.koordinasi = "Pilih koordinasi yang sah.";
+  if (keterangan.length > 500) fieldErrors.keterangan = "Keterangan maks 500 karakter.";
+
+  return {
+    tanggal, siswa_id, aspek, permasalahan, arahan, batas_waktu, status, koordinasi, keterangan,
+    fieldErrors,
+  };
+}
+
+// Validasi & normalisasi data Budaya Positif
+function parseBudayaPositif(body) {
+  const tanggal = String(body.tanggal || "").trim();
+  const kelas = String(body.kelas || "").trim();
+  const kegiatan = String(body.kegiatan || "").trim();
+  const keterangan = String(body.keterangan || "").trim();
+
+  const fieldErrors = {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
+  if (!kelas || kelas.length > 50) fieldErrors.kelas = "Kelas wajib dipilih.";
+  if (!kegiatan || kegiatan.length > 300) fieldErrors.kegiatan = "Kegiatan wajib diisi, maks 300 karakter.";
+  if (keterangan.length > 500) fieldErrors.keterangan = "Keterangan maks 500 karakter.";
+
+  return { tanggal, kelas, kegiatan, keterangan, fieldErrors };
+}
+
+// Pilihan jenis penilaian untuk halaman Nilai
+const NILAI_JENIS = ["Tugas", "Ulangan Harian", "Praktik", "Proyek", "UTS", "UAS"];
+
+// Validasi & normalisasi data Nilai
+function parseNilai(body) {
+  const tanggal = String(body.tanggal || "").trim();
+  const kelas = String(body.kelas || "").trim();
+  const mapel = String(body.mapel || "").trim();
+  const jenis = String(body.jenis || "").trim();
+
+  const fieldErrors = {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
+  if (!kelas || kelas.length > 50) fieldErrors.kelas = "Kelas wajib dipilih.";
+  if (!mapel || mapel.length > 100) fieldErrors.mapel = "Mapel wajib diisi, maks 100 karakter.";
+  if (!NILAI_JENIS.includes(jenis)) fieldErrors.jenis = "Pilih jenis yang sah.";
+
+  // Daftar nilai per siswa: [{ siswa_id, nama, skor }]. skor null = belum mengerjakan.
+  const detail = [];
+  if (Array.isArray(body.detail)) {
+    for (const d of body.detail) {
+      const siswaId = Number(d && d.siswa_id);
+      const nama = String((d && d.nama) || "").trim().slice(0, 100);
+      let skor = d ? d.skor : null;
+      if (skor === "" || skor === null || skor === undefined) {
+        skor = null;
+      } else {
+        skor = Number(skor);
+        if (!Number.isFinite(skor) || skor < 0 || skor > 100) {
+          fieldErrors.detail = "Nilai siswa harus angka 0–100.";
+          skor = null;
+        }
+      }
+      detail.push({ siswa_id: Number.isInteger(siswaId) ? siswaId : null, nama, skor });
+    }
+  }
+
+  // Terisi & rata-rata dihitung dari siswa yang punya nilai
+  const skorList = detail.map((d) => d.skor).filter((s) => s !== null);
+  const terisi = skorList.length;
+  const rata_rata = terisi ? skorList.reduce((a, b) => a + b, 0) / terisi : 0;
+
+  return { tanggal, kelas, mapel, jenis, detail, terisi, rata_rata, fieldErrors };
+}
+
+// Simpan gambar (data URI base64) ke folder uploads/<subdir>, kembalikan nama berkas.
+const IMAGE_EXT = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif" };
+function saveImageData(image, subdir) {
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(String(image || ""));
+  if (!m) return { ok: false, message: "Foto tidak valid." };
+  const ext = IMAGE_EXT[m[1]];
+  if (!ext) return { ok: false, message: "Format foto harus JPG/PNG/WEBP/GIF." };
+  const buf = Buffer.from(m[2], "base64");
+  if (!buf.length) return { ok: false, message: "Foto kosong." };
+  if (buf.length > 1024 * 1024) return { ok: false, message: "Ukuran foto maksimal 1 MB." };
+  const fname = `p_${Date.now()}_${crypto.randomBytes(6).toString("hex")}${ext}`;
+  const dir = path.join(ROOT, "uploads", subdir);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, fname), buf);
+  return { ok: true, file: fname };
+}
+
+function deleteImageFile(subdir, file) {
+  if (!file) return;
+  const fp = path.join(ROOT, "uploads", subdir, file);
+  if (fs.existsSync(fp)) { try { fs.unlinkSync(fp); } catch {} }
 }
 
 async function handleAPI(req, res, url) {
@@ -467,6 +585,398 @@ async function handleAPI(req, res, url) {
     return sendJSON(res, 200, { ok: true, data: rows });
   }
 
+  // GET /api/kelas - daftar kelas unik dari master data siswa (untuk dropdown form jurnal)
+  if (url.pathname === "/api/kelas" && req.method === "GET") {
+    if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const rows = db
+      .prepare("SELECT DISTINCT kelas FROM siswa WHERE TRIM(kelas) != '' ORDER BY kelas COLLATE NOCASE ASC")
+      .all()
+      .map((r) => r.kelas);
+    return sendJSON(res, 200, { ok: true, data: rows });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Foto KBM (galeri, per-user)
+  // ---------------------------------------------------------------------------
+  // GET /api/foto - daftar foto milik user yang login
+  if (url.pathname === "/api/foto" && req.method === "GET") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const rows = db
+      .prepare("SELECT id, tanggal, kelas, mapel, kegiatan, keterangan, file, created_at FROM foto_kbm WHERE user_id = ? ORDER BY tanggal DESC, id DESC")
+      .all(user.id);
+    return sendJSON(res, 200, { ok: true, data: rows });
+  }
+
+  // POST /api/foto - unggah foto baru (JSON: {tanggal,kelas,mapel,kegiatan,keterangan,image})
+  if (url.pathname === "/api/foto" && req.method === "POST") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const body = await readBody(req, 16 * 1024 * 1024); // izinkan hingga ~16MB (base64 foto terkompresi)
+    if (!body || typeof body !== "object") return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+
+    const tanggal = String(body.tanggal || "").trim();
+    const kelas = String(body.kelas || "").trim();
+    const mapel = String(body.mapel || "").trim();
+    const kegiatan = String(body.kegiatan || "").trim();
+    const keterangan = String(body.keterangan || "").trim();
+    const image = String(body.image || "");
+
+    const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(image);
+    if (!m) return sendJSON(res, 400, { ok: false, message: "Foto tidak valid." });
+    const extMap = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif" };
+    const ext = extMap[m[1]];
+    if (!ext) return sendJSON(res, 400, { ok: false, message: "Format foto harus JPG/PNG/WEBP/GIF." });
+
+    const buf = Buffer.from(m[2], "base64");
+    if (!buf.length) return sendJSON(res, 400, { ok: false, message: "Foto kosong." });
+    if (buf.length > 1024 * 1024) return sendJSON(res, 400, { ok: false, message: "Ukuran foto maksimal 1 MB." });
+
+    const fname = `f_${Date.now()}_${crypto.randomBytes(6).toString("hex")}${ext}`;
+    const dir = path.join(ROOT, "uploads", "foto_kbm");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, fname), buf);
+
+    const info = db
+      .prepare("INSERT INTO foto_kbm (user_id, tanggal, kelas, mapel, kegiatan, keterangan, file) VALUES (?,?,?,?,?,?,?)")
+      .run(user.id, tanggal, kelas, mapel, kegiatan, keterangan, fname);
+    return sendJSON(res, 200, { ok: true, id: info.lastInsertRowid });
+  }
+
+  // PUT /api/foto/:id - ubah info foto (tanpa mengganti berkas)
+  if (url.pathname.startsWith("/api/foto/") && req.method === "PUT") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const id = Number(url.pathname.slice("/api/foto/".length));
+    const row = db.prepare("SELECT * FROM foto_kbm WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!row) return sendJSON(res, 404, { ok: false, message: "Foto tidak ditemukan." });
+    const body = await readBody(req);
+    if (!body || typeof body !== "object") return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    const tanggal = String(body.tanggal || "").trim();
+    const kelas = String(body.kelas || "").trim();
+    const mapel = String(body.mapel || "").trim();
+    const kegiatan = String(body.kegiatan || "").trim();
+    const keterangan = String(body.keterangan || "").trim();
+    db.prepare("UPDATE foto_kbm SET tanggal=?, kelas=?, mapel=?, kegiatan=?, keterangan=? WHERE id=?")
+      .run(tanggal, kelas, mapel, kegiatan, keterangan, id);
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // DELETE /api/foto/:id - hapus foto (baris + berkas)
+  if (url.pathname.startsWith("/api/foto/") && req.method === "DELETE") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const id = Number(url.pathname.slice("/api/foto/".length));
+    const row = db.prepare("SELECT * FROM foto_kbm WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!row) return sendJSON(res, 404, { ok: false, message: "Foto tidak ditemukan." });
+    db.prepare("DELETE FROM foto_kbm WHERE id = ?").run(id);
+    const fp = path.join(ROOT, "uploads", "foto_kbm", row.file);
+    if (fs.existsSync(fp)) { try { fs.unlinkSync(fp); } catch {} }
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Penanganan / pembinaan siswa (halaman Guru Wali, per-user)
+  // ---------------------------------------------------------------------------
+  // GET /api/penanganan - daftar penanganan milik user yang login
+  if (url.pathname === "/api/penanganan" && req.method === "GET") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const rows = db
+      .prepare("SELECT * FROM penanganan WHERE user_id = ? ORDER BY tanggal DESC, id DESC")
+      .all(user.id);
+    return sendJSON(res, 200, { ok: true, data: rows });
+  }
+
+  // POST /api/penanganan - tambah penanganan baru
+  if (url.pathname === "/api/penanganan" && req.method === "POST") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const body = await readBody(req, 16 * 1024 * 1024);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+
+    const parsed = parsePenanganan(body);
+    // Nama & kelas diambil dari master data siswa
+    const siswa = parsed.fieldErrors.siswa_id
+      ? null
+      : db.prepare("SELECT nama, kelas FROM siswa WHERE id = ?").get(parsed.siswa_id);
+    if (!siswa) parsed.fieldErrors.siswa_id = "Siswa tidak ditemukan.";
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+
+    let file = null;
+    if (body.image) {
+      const saved = saveImageData(body.image, "penanganan");
+      if (!saved.ok) return sendJSON(res, 400, { ok: false, message: saved.message });
+      file = saved.file;
+    }
+
+    const info = db
+      .prepare(
+        `INSERT INTO penanganan (user_id, tanggal, siswa_id, nama, kelas, aspek, permasalahan, arahan, batas_waktu, status, koordinasi, keterangan, file)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(user.id, parsed.tanggal, parsed.siswa_id, siswa.nama, siswa.kelas, parsed.aspek,
+           parsed.permasalahan, parsed.arahan, parsed.batas_waktu, parsed.status, parsed.koordinasi, parsed.keterangan, file);
+
+    const created = db.prepare("SELECT * FROM penanganan WHERE id = ?").get(info.lastInsertRowid);
+    return sendJSON(res, 201, { ok: true, data: created });
+  }
+
+  // PUT /api/penanganan/:id - ubah penanganan milik user yang login
+  if (url.pathname.startsWith("/api/penanganan/") && req.method === "PUT") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    }
+    const existing = db.prepare("SELECT * FROM penanganan WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!existing) return sendJSON(res, 404, { ok: false, message: "Data tidak ditemukan." });
+
+    const body = await readBody(req, 16 * 1024 * 1024);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+
+    const parsed = parsePenanganan(body);
+    const siswa = parsed.fieldErrors.siswa_id
+      ? null
+      : db.prepare("SELECT nama, kelas FROM siswa WHERE id = ?").get(parsed.siswa_id);
+    if (!siswa) parsed.fieldErrors.siswa_id = "Siswa tidak ditemukan.";
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+
+    // Foto baru menggantikan foto lama; foto dihapus bila diminta
+    let file = existing.file;
+    if (body.image) {
+      const saved = saveImageData(body.image, "penanganan");
+      if (!saved.ok) return sendJSON(res, 400, { ok: false, message: saved.message });
+      deleteImageFile("penanganan", existing.file);
+      file = saved.file;
+    } else if (body.removeImage) {
+      deleteImageFile("penanganan", existing.file);
+      file = null;
+    }
+
+    db.prepare(
+      `UPDATE penanganan
+       SET tanggal = ?, siswa_id = ?, nama = ?, kelas = ?, aspek = ?, permasalahan = ?, arahan = ?, batas_waktu = ?, status = ?, koordinasi = ?, keterangan = ?, file = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(parsed.tanggal, parsed.siswa_id, siswa.nama, siswa.kelas, parsed.aspek,
+          parsed.permasalahan, parsed.arahan, parsed.batas_waktu, parsed.status, parsed.koordinasi, parsed.keterangan, file, id, user.id);
+
+    const updated = db.prepare("SELECT * FROM penanganan WHERE id = ? AND user_id = ?").get(id, user.id);
+    return sendJSON(res, 200, { ok: true, data: updated });
+  }
+
+  // DELETE /api/penanganan/:id - hapus penanganan (baris + berkas foto)
+  if (url.pathname.startsWith("/api/penanganan/") && req.method === "DELETE") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    }
+    const row = db.prepare("SELECT file FROM penanganan WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!row) return sendJSON(res, 404, { ok: false, message: "Data tidak ditemukan." });
+
+    db.prepare("DELETE FROM penanganan WHERE id = ?").run(id);
+    deleteImageFile("penanganan", row.file);
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Budaya Positif (per-user, dengan satu foto opsional)
+  // ---------------------------------------------------------------------------
+  // GET /api/budaya-positif - daftar milik user yang login
+  if (url.pathname === "/api/budaya-positif" && req.method === "GET") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const rows = db
+      .prepare("SELECT * FROM budaya_positif WHERE user_id = ? ORDER BY tanggal DESC, id DESC")
+      .all(user.id);
+    return sendJSON(res, 200, { ok: true, data: rows });
+  }
+
+  // POST /api/budaya-positif - tambah baru
+  if (url.pathname === "/api/budaya-positif" && req.method === "POST") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const body = await readBody(req, 16 * 1024 * 1024);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+
+    const parsed = parseBudayaPositif(body);
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+
+    // Foto wajib diunggah
+    if (!body.image) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: { foto: "Foto wajib diunggah." }, message: "Foto wajib diunggah." });
+    }
+    const saved = saveImageData(body.image, "budaya_positif");
+    if (!saved.ok) return sendJSON(res, 400, { ok: false, message: saved.message });
+    const file = saved.file;
+
+    const info = db
+      .prepare("INSERT INTO budaya_positif (user_id, tanggal, kelas, kegiatan, keterangan, file) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(user.id, parsed.tanggal, parsed.kelas, parsed.kegiatan, parsed.keterangan, file);
+
+    const created = db.prepare("SELECT * FROM budaya_positif WHERE id = ?").get(info.lastInsertRowid);
+    return sendJSON(res, 201, { ok: true, data: created });
+  }
+
+  // PUT /api/budaya-positif/:id - ubah milik user yang login
+  if (url.pathname.startsWith("/api/budaya-positif/") && req.method === "PUT") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    }
+    const existing = db.prepare("SELECT * FROM budaya_positif WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!existing) return sendJSON(res, 404, { ok: false, message: "Data tidak ditemukan." });
+
+    const body = await readBody(req, 16 * 1024 * 1024);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+
+    const parsed = parseBudayaPositif(body);
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+
+    let file = existing.file;
+    if (body.image) {
+      const saved = saveImageData(body.image, "budaya_positif");
+      if (!saved.ok) return sendJSON(res, 400, { ok: false, message: saved.message });
+      deleteImageFile("budaya_positif", existing.file);
+      file = saved.file;
+    }
+    // Foto wajib: hasil akhir harus tetap memiliki foto
+    if (!file) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: { foto: "Foto wajib diunggah." }, message: "Foto wajib diunggah." });
+    }
+
+    db.prepare(
+      "UPDATE budaya_positif SET tanggal = ?, kelas = ?, kegiatan = ?, keterangan = ?, file = ? WHERE id = ? AND user_id = ?"
+    ).run(parsed.tanggal, parsed.kelas, parsed.kegiatan, parsed.keterangan, file, id, user.id);
+
+    const updated = db.prepare("SELECT * FROM budaya_positif WHERE id = ? AND user_id = ?").get(id, user.id);
+    return sendJSON(res, 200, { ok: true, data: updated });
+  }
+
+  // DELETE /api/budaya-positif/:id - hapus (baris + berkas foto)
+  if (url.pathname.startsWith("/api/budaya-positif/") && req.method === "DELETE") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    }
+    const row = db.prepare("SELECT file FROM budaya_positif WHERE id = ? AND user_id = ?").get(id, user.id);
+    if (!row) return sendJSON(res, 404, { ok: false, message: "Data tidak ditemukan." });
+
+    db.prepare("DELETE FROM budaya_positif WHERE id = ?").run(id);
+    deleteImageFile("budaya_positif", row.file);
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Nilai (per-user)
+  // ---------------------------------------------------------------------------
+  // GET /api/nilai - daftar milik user yang login
+  if (url.pathname === "/api/nilai" && req.method === "GET") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const rows = db
+      .prepare("SELECT * FROM nilai WHERE user_id = ? ORDER BY tanggal DESC, id DESC")
+      .all(user.id);
+    return sendJSON(res, 200, { ok: true, data: rows });
+  }
+
+  // POST /api/nilai - tambah baru
+  if (url.pathname === "/api/nilai" && req.method === "POST") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const body = await readBody(req);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+    const parsed = parseNilai(body);
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+
+    const info = db
+      .prepare("INSERT INTO nilai (user_id, tanggal, kelas, mapel, jenis, terisi, rata_rata, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(user.id, parsed.tanggal, parsed.kelas, parsed.mapel, parsed.jenis, parsed.terisi, parsed.rata_rata, JSON.stringify(parsed.detail));
+
+    const created = db.prepare("SELECT * FROM nilai WHERE id = ?").get(info.lastInsertRowid);
+    return sendJSON(res, 201, { ok: true, data: created });
+  }
+
+  // PUT /api/nilai/:id - ubah milik user yang login
+  if (url.pathname.startsWith("/api/nilai/") && req.method === "PUT") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    }
+    if (!db.prepare("SELECT id FROM nilai WHERE id = ? AND user_id = ?").get(id, user.id)) {
+      return sendJSON(res, 404, { ok: false, message: "Data tidak ditemukan." });
+    }
+
+    const body = await readBody(req);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+    const parsed = parseNilai(body);
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+
+    db.prepare(
+      "UPDATE nilai SET tanggal = ?, kelas = ?, mapel = ?, jenis = ?, terisi = ?, rata_rata = ?, detail = ? WHERE id = ? AND user_id = ?"
+    ).run(parsed.tanggal, parsed.kelas, parsed.mapel, parsed.jenis, parsed.terisi, parsed.rata_rata, JSON.stringify(parsed.detail), id, user.id);
+
+    const updated = db.prepare("SELECT * FROM nilai WHERE id = ? AND user_id = ?").get(id, user.id);
+    return sendJSON(res, 200, { ok: true, data: updated });
+  }
+
+  // DELETE /api/nilai/:id - hapus milik user yang login
+  if (url.pathname.startsWith("/api/nilai/") && req.method === "DELETE") {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    }
+    const info = db.prepare("DELETE FROM nilai WHERE id = ? AND user_id = ?").run(id, user.id);
+    if (info.changes === 0) {
+      return sendJSON(res, 404, { ok: false, message: "Data tidak ditemukan." });
+    }
+    return sendJSON(res, 200, { ok: true });
+  }
+
   // POST /api/siswa - tambah siswa baru
   if (url.pathname === "/api/siswa" && req.method === "POST") {
     if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
@@ -563,11 +1073,13 @@ async function handleAPI(req, res, url) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
-    // Kumpulan NIS yang sudah ada di database + dalam batch yang sama
-    const seenNis = new Set(db.prepare("SELECT nis FROM siswa").all().map((r) => r.nis));
+    // NIS yang sudah ada di database (baris ini akan dilewati) + NIS dalam batch
+    const existingNis = new Set(db.prepare("SELECT nis FROM siswa").all().map((r) => r.nis));
+    const batchNis = new Set();
 
     const errors = [];
     let imported = 0;
+    let skipped = 0;
 
     db.exec("BEGIN");
     try {
@@ -576,10 +1088,15 @@ async function handleAPI(req, res, url) {
         const lineNo = i + 2; // baris ke-2 dst (baris 1 = header)
         const parsed = parseSiswa(row);
 
-        // NIS tidak boleh sama dengan yang sudah ada atau antar baris batch
+        // NIS yang sudah ada di database: lewati (bukan error) agar re-import aman
+        if (!parsed.fieldErrors.nis && existingNis.has(parsed.nis)) {
+          skipped++;
+          continue;
+        }
+        // NIS duplikat di dalam file yang sama: tetap dianggap error
         if (!parsed.fieldErrors.nis) {
-          if (seenNis.has(parsed.nis)) parsed.fieldErrors.nis = "NIS sudah digunakan.";
-          else seenNis.add(parsed.nis);
+          if (batchNis.has(parsed.nis)) parsed.fieldErrors.nis = "NIS duplikat dalam file.";
+          else batchNis.add(parsed.nis);
         }
 
         if (Object.keys(parsed.fieldErrors).length) {
@@ -597,7 +1114,7 @@ async function handleAPI(req, res, url) {
       return sendJSON(res, 500, { ok: false, message: "Gagal mengimpor: " + err.message });
     }
 
-    return sendJSON(res, 200, { ok: true, imported, errors });
+    return sendJSON(res, 200, { ok: true, imported, skipped, errors });
   }
 
   // GET /api/users - daftar semua user (khusus administrator)
@@ -747,6 +1264,15 @@ function handleStatic(req, res, url) {
     }
   }
 
+  // File unggahan (foto) hanya boleh diakses setelah login
+  if (pathname.startsWith("/uploads/")) {
+    if (!getSessionUser(req)) {
+      res.writeHead(401, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("401 Unauthorized");
+      return;
+    }
+  }
+
   const filePath = path.normalize(path.join(ROOT, pathname));
 
   // Cegah path traversal
@@ -797,10 +1323,10 @@ const server = http.createServer(async (req, res) => {
   handleStatic(req, res, url);
 });
 
-server.listen(PORT, () => {
-  console.log(`Server berjalan di http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Server berjalan di http://${HOST || "localhost"}:${PORT}`);
   const n = db.prepare("SELECT COUNT(*) AS n FROM users").get().n;
-  console.log(`Pengguna terdaftar: ${n}. Login: http://localhost:${PORT}`);
+  console.log(`Pengguna terdaftar: ${n}. Login: http://${HOST || "localhost"}:${PORT}`);
 });
 
 module.exports = { server, hashPassword, verifyPassword };

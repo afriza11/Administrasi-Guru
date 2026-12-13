@@ -217,6 +217,10 @@ body {
 }
 .panel-search .btn-secondary { padding: 9px 14px; }
 .panel-search #btnAddJurnal { margin-left: auto; }
+.panel-search #btnAddFoto { margin-left: auto; }
+.panel-search #btnAddPenanganan { margin-left: auto; }
+.panel-search #btnAddBudaya { margin-left: auto; }
+.panel-search #btnAddNilai { margin-left: auto; }
 
 .placeholder {
   border: 2px dashed var(--card-border);
@@ -307,6 +311,105 @@ body {
   transition: background 0.15s, color 0.15s;
 }
 .btn-delete:hover { background: #c0392b; color: #fff; }
+
+.btn-view {
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  background: transparent;
+  border: 1px solid rgba(91, 108, 255, 0.4);
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.btn-view:hover { background: var(--primary); color: #fff; }
+.cell-actions .btn-view { margin-right: 4px; }
+
+/* ---------------- Chip status (Guru Wali) ---------------- */
+.chip {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chip-done { background: #e8f7ee; color: #1e7e34; }
+.chip-monitor { background: #fff4e0; color: #b26a00; }
+.chip-eskalasi { background: #fdecec; color: #c0392b; }
+.chip-bk { background: #eef0ff; color: #3f51b5; }
+.chip-ortu { background: #f3e8ff; color: #7b1fa2; }
+
+/* Kartu Budaya Positif tanpa foto */
+.bp-noimg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Form inline dengan animasi slide-down (halaman Nilai) */
+.inline-form {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-height 0.35s ease, opacity 0.3s ease;
+}
+.inline-form.show {
+  max-height: 1000px;
+  opacity: 1;
+}
+.inline-form-body {
+  margin-bottom: 16px;
+  background: #fff;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+}
+
+/* Daftar siswa & input nilai (form Nilai) */
+.nilai-siswa-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0 2px 6px;
+}
+.nilai-siswa-list {
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 6px;
+  background: rgba(91, 108, 255, 0.02);
+}
+.nilai-siswa-empty { color: var(--muted); font-size: 13px; margin: 6px; }
+.nilai-siswa-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.nilai-siswa-row:hover { background: rgba(91, 108, 255, 0.05); }
+.nilai-siswa-nama { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nilai-siswa-row .nilai-input {
+  width: 90px;
+  flex-shrink: 0;
+  padding: 6px 8px;
+  font-size: 13px;
+  text-align: center;
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  outline: none;
+}
+.nilai-siswa-row .nilai-input:focus { border-color: var(--primary); }
+.nilai-summary { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.nilai-summary strong { color: var(--text); }
 
 /* ---------------- Pagination ---------------- */
 .pagination {
@@ -416,6 +519,35 @@ body {
 }
 
 .modal-body .field { display: grid; gap: 6px; }
+
+/* Autocomplete nama siswa (halaman Guru Wali) */
+.autocomplete { position: relative; }
+.autocomplete-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(15, 18, 32, 0.12);
+  z-index: 30;
+  display: none;
+}
+.autocomplete-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.autocomplete-item:hover { background: rgba(91, 108, 255, 0.08); }
+.autocomplete-meta { color: var(--muted); font-size: 12px; flex-shrink: 0; }
 .modal-body label { font-size: 13px; font-weight: 600; color: var(--text); }
 .modal-body .req { color: var(--error); }
 
@@ -533,6 +665,72 @@ body {
   transition: background 0.15s, color 0.15s;
 }
 .btn-settings:hover { background: rgba(91, 108, 255, 0.08); }
+
+/* ---------------- Foto KBM (galeri) ---------------- */
+.foto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+.foto-card {
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: pointer;
+  background: #fff;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.foto-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 22px rgba(42, 47, 60, 0.12);
+}
+.foto-thumb {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  display: block;
+  background: #eef0f4;
+}
+.foto-caption { padding: 8px 10px; font-size: 12px; }
+.foto-caption .fc-title {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foto-caption .fc-sub {
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foto-empty { color: var(--muted); text-align: center; padding: 40px; }
+
+.foto-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  margin-top: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+}
+
+/* Popup detail foto */
+.modal-viewer { max-width: 720px; }
+.viewer-body { display: flex; flex-direction: column; gap: 14px; }
+.viewer-img {
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  background: #eef0f4;
+  border-radius: 10px;
+}
+.viewer-info { display: grid; gap: 8px; }
+.info-item { display: flex; gap: 10px; font-size: 13px; }
+.info-label { min-width: 110px; font-weight: 600; color: var(--muted); }
+.info-item span:last-child { color: var(--text); word-break: break-word; }
 .btn-settings.active { background: var(--primary); color: #fff; }
 
 .btn-secondary {

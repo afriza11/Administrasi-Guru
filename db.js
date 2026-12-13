@@ -192,5 +192,86 @@ db.exec(`
     `);
   }
 }
+// Tabel foto Kegiatan Belajar Mengajar (galeri Foto KBM)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS foto_kbm (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    tanggal TEXT,
+    kelas TEXT,
+    mapel TEXT,
+    kegiatan TEXT,
+    keterangan TEXT,
+    file TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_foto_kbm_user ON foto_kbm(user_id);
+`);
+
+// Tabel penanganan/pembinaan siswa (halaman Guru Wali)
+// Setiap baris dimiliki satu user (user_id). Nama & kelas disalin dari master
+// data siswa saat record dibuat agar tetap valid meski master berubah.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS penanganan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    tanggal TEXT NOT NULL,
+    siswa_id INTEGER,
+    nama TEXT NOT NULL,
+    kelas TEXT NOT NULL,
+    aspek TEXT,
+    permasalahan TEXT NOT NULL,
+    arahan TEXT,
+    batas_waktu TEXT,
+    status TEXT NOT NULL DEFAULT 'Pemantauan',
+    koordinasi TEXT,
+    keterangan TEXT,
+    file TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_penanganan_user ON penanganan(user_id);
+`);
+
+// Tabel Budaya Positif (halaman Budaya Positif, per-user)
+// Setiap baris boleh memiliki satu foto (file) di uploads/budaya_positif/.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS budaya_positif (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    tanggal TEXT NOT NULL,
+    kelas TEXT NOT NULL,
+    kegiatan TEXT NOT NULL,
+    keterangan TEXT,
+    file TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_budaya_positif_user ON budaya_positif(user_id);
+`);
+
+// Tabel Nilai (halaman Nilai, per-user)
+// Mencatat penugasan/penilaian per kelas: tanggal, kelas, mapel, jenis,
+// jumlah siswa terisi, dan rata-rata nilai.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS nilai (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    tanggal TEXT NOT NULL,
+    kelas TEXT NOT NULL,
+    mapel TEXT NOT NULL,
+    jenis TEXT NOT NULL,
+    terisi INTEGER NOT NULL DEFAULT 0,
+    rata_rata REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_nilai_user ON nilai(user_id);
+`);
+
+// Migrasi: kolom detail (JSON daftar nilai per siswa) pada tabel nilai
+{
+  const cols = db.prepare("PRAGMA table_info(nilai)").all().map((c) => c.name);
+  if (!cols.includes("detail")) {
+    db.exec("ALTER TABLE nilai ADD COLUMN detail TEXT");
+  }
+}
 
 module.exports = db;
