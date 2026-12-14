@@ -108,7 +108,8 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER,
     tanggal TEXT NOT NULL,
-    jam TEXT NOT NULL,
+    jam_mulai TEXT NOT NULL,
+    jam_selesai TEXT NOT NULL DEFAULT '',
     kelas TEXT NOT NULL,
     mapel TEXT NOT NULL,
     materi TEXT NOT NULL,
@@ -129,6 +130,19 @@ db.exec(`
   if (!cols.includes("user_id")) {
     db.exec("ALTER TABLE jurnal ADD COLUMN user_id INTEGER");
   }
+}
+
+// Migrasi: kolom tunggal `jam` dipecah menjadi `jam_mulai` dan `jam_selesai`
+{
+  const cols = db.prepare("PRAGMA table_info(jurnal)").all().map((c) => c.name);
+  if (cols.includes("jam") && !cols.includes("jam_mulai")) {
+    db.exec("ALTER TABLE jurnal RENAME COLUMN jam TO jam_mulai");
+  }
+  if (!cols.includes("jam_selesai")) {
+    db.exec("ALTER TABLE jurnal ADD COLUMN jam_selesai TEXT NOT NULL DEFAULT ''");
+  }
+  // Data lama hanya punya satu jam: isi jam selesai dengan nilai jam mulai.
+  db.exec("UPDATE jurnal SET jam_selesai = jam_mulai WHERE jam_selesai = ''");
 }
 
 // Index agar pencarian jurnal per user cepat

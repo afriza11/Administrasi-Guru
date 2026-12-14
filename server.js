@@ -244,7 +244,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Validasi & normalisasi data jurnal
 function parseJurnal(body) {
   const tanggal = String(body.tanggal || "").trim();
-  const jam = String(body.jam || "").trim();
+  const jam_mulai = String(body.jam_mulai || "").trim();
+  const jam_selesai = String(body.jam_selesai || "").trim();
   const kelas = String(body.kelas || "").trim();
   const mapel = String(body.mapel || "").trim();
   const materi = String(body.materi || "").trim();
@@ -258,7 +259,9 @@ function parseJurnal(body) {
 
   const fieldErrors = {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
-  if (!/^\d{2}:\d{2}$/.test(jam)) fieldErrors.jam = "Jam wajib diisi (format HH:MM).";
+  if (!/^\d{2}:\d{2}$/.test(jam_mulai)) fieldErrors.jam_mulai = "Jam mulai wajib diisi (format HH:MM).";
+  if (!/^\d{2}:\d{2}$/.test(jam_selesai)) fieldErrors.jam_selesai = "Jam selesai wajib diisi (format HH:MM).";
+  else if (/^\d{2}:\d{2}$/.test(jam_mulai) && jam_selesai <= jam_mulai) fieldErrors.jam_selesai = "Jam selesai harus lebih besar dari jam mulai.";
   if (!kelas || kelas.length > 50) fieldErrors.kelas = "Kelas wajib dipilih.";
   if (!mapel || mapel.length > 100) fieldErrors.mapel = "Mapel wajib diisi, maks 100 karakter.";
   if (!materi || materi.length > 300) fieldErrors.materi = "Materi wajib diisi, maks 300 karakter.";
@@ -273,7 +276,7 @@ function parseJurnal(body) {
   if (keterangan.length > 500) fieldErrors.keterangan = "Keterangan maks 500 karakter.";
 
   return {
-    tanggal, jam, kelas, mapel, materi,
+    tanggal, jam_mulai, jam_selesai, kelas, mapel, materi,
     hadir, sakit, izin, alpa,
     tugas, evaluasi, keterangan,
     fieldErrors,
@@ -494,7 +497,7 @@ async function handleAPI(req, res, url) {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
     const rows = db
-      .prepare("SELECT * FROM jurnal WHERE user_id = ? ORDER BY tanggal DESC, jam DESC, id DESC")
+      .prepare("SELECT * FROM jurnal WHERE user_id = ? ORDER BY tanggal DESC, jam_mulai DESC, id DESC")
       .all(user.id);
     return sendJSON(res, 200, { ok: true, data: rows });
   }
@@ -516,10 +519,10 @@ async function handleAPI(req, res, url) {
 
     const info = db
       .prepare(
-        `INSERT INTO jurnal (user_id, tanggal, jam, kelas, mapel, materi, hadir, sakit, izin, alpa, tugas, evaluasi, keterangan)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO jurnal (user_id, tanggal, jam_mulai, jam_selesai, kelas, mapel, materi, hadir, sakit, izin, alpa, tugas, evaluasi, keterangan)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(user.id, parsed.tanggal, parsed.jam, parsed.kelas, parsed.mapel, parsed.materi,
+      .run(user.id, parsed.tanggal, parsed.jam_mulai, parsed.jam_selesai, parsed.kelas, parsed.mapel, parsed.materi,
            parsed.hadir, parsed.sakit, parsed.izin, parsed.alpa, parsed.tugas, parsed.evaluasi, parsed.keterangan);
 
     const created = db.prepare("SELECT * FROM jurnal WHERE id = ?").get(info.lastInsertRowid);
@@ -551,9 +554,9 @@ async function handleAPI(req, res, url) {
 
     db.prepare(
       `UPDATE jurnal
-       SET tanggal = ?, jam = ?, kelas = ?, mapel = ?, materi = ?, hadir = ?, sakit = ?, izin = ?, alpa = ?, tugas = ?, evaluasi = ?, keterangan = ?
+       SET tanggal = ?, jam_mulai = ?, jam_selesai = ?, kelas = ?, mapel = ?, materi = ?, hadir = ?, sakit = ?, izin = ?, alpa = ?, tugas = ?, evaluasi = ?, keterangan = ?
        WHERE id = ? AND user_id = ?`
-    ).run(parsed.tanggal, parsed.jam, parsed.kelas, parsed.mapel, parsed.materi,
+    ).run(parsed.tanggal, parsed.jam_mulai, parsed.jam_selesai, parsed.kelas, parsed.mapel, parsed.materi,
           parsed.hadir, parsed.sakit, parsed.izin, parsed.alpa, parsed.tugas, parsed.evaluasi, parsed.keterangan, id, user.id);
 
     const updated = db.prepare("SELECT * FROM jurnal WHERE id = ? AND user_id = ?").get(id, user.id);

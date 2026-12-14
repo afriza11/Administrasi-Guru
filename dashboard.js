@@ -2508,6 +2508,14 @@
     // ---------- Export ke Excel (.xls, SpreadsheetML 2003) ----------
     const JURNAL_COLUMNS = ["No", "Tanggal", "Jam", "Kelas", "Mapel", "Materi", "Hadir", "Sakit", "Izin", "Alpa", "Tugas", "Evaluasi", "Keterangan"];
 
+    // Rentang jam untuk tampilan tabel/export, mis. "07:00 - 08:30"
+    function formatJamRange(r) {
+      if (!r.jam_mulai && !r.jam_selesai) return "-";
+      if (!r.jam_selesai) return r.jam_mulai;
+      if (!r.jam_mulai) return r.jam_selesai;
+      return `${r.jam_mulai} - ${r.jam_selesai}`;
+    }
+
     function exportJurnal() {
       const rows = getFilteredRows(); // sesuai filter/search aktif; jika kosong, semua data
       if (!rows.length) {
@@ -2541,7 +2549,7 @@
           const cells = [
             String(i + 1),
             formatTanggal(r.tanggal),
-            r.jam,
+            formatJamRange(r),
             r.kelas,
             r.mapel,
             r.materi,
@@ -2646,7 +2654,8 @@
       clearErrors();
       hideFormError();
       form.tanggal.value = row.tanggal;
-      form.jam.value = row.jam;
+      form.jam_mulai.value = row.jam_mulai;
+      form.jam_selesai.value = row.jam_selesai;
       form.kelas.value = row.kelas;
       form.mapel.value = row.mapel;
       form.materi.value = row.materi;
@@ -2706,7 +2715,9 @@
       const v = (n) => form.querySelector(`[name="${n}"]`).value.trim();
 
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v("tanggal"))) { setFieldError("tanggal", "Tanggal wajib diisi."); ok = false; }
-      if (!/^\d{2}:\d{2}$/.test(v("jam"))) { setFieldError("jam", "Jam wajib diisi."); ok = false; }
+      if (!/^\d{2}:\d{2}$/.test(v("jam_mulai"))) { setFieldError("jam_mulai", "Jam mulai wajib diisi."); ok = false; }
+      if (!/^\d{2}:\d{2}$/.test(v("jam_selesai"))) { setFieldError("jam_selesai", "Jam selesai wajib diisi."); ok = false; }
+      else if (/^\d{2}:\d{2}$/.test(v("jam_mulai")) && v("jam_selesai") <= v("jam_mulai")) { setFieldError("jam_selesai", "Jam selesai harus lebih besar dari jam mulai."); ok = false; }
       if (!v("kelas")) { setFieldError("kelas", "Pilih kelas."); ok = false; }
       if (!v("mapel") || v("mapel").length > 100) { setFieldError("mapel", "Wajib diisi, maks 100 karakter."); ok = false; }
       if (!v("materi") || v("materi").length > 300) { setFieldError("materi", "Wajib diisi, maks 300 karakter."); ok = false; }
@@ -2735,7 +2746,8 @@
 
       const payload = {
         tanggal: form.tanggal.value.trim(),
-        jam: form.jam.value.trim(),
+        jam_mulai: form.jam_mulai.value.trim(),
+        jam_selesai: form.jam_selesai.value.trim(),
         kelas: form.kelas.value.trim(),
         mapel: form.mapel.value.trim(),
         materi: form.materi.value.trim(),
@@ -2827,7 +2839,7 @@
           (r, i) => `<tr>
               <td>${start + i + 1}</td>
               <td>${formatTanggal(r.tanggal)}</td>
-              <td>${escapeHtml(r.jam)}</td>
+              <td>${escapeHtml(formatJamRange(r))}</td>
               <td>${escapeHtml(r.kelas)}</td>
               <td>${escapeHtml(r.mapel)}</td>
               <td>${escapeHtml(r.materi)}</td>
