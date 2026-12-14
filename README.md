@@ -96,9 +96,3 @@ sudo systemctl enable --now aplikasi-guru
 ```
 
 Untuk HTTPS, arahkan reverse proxy (Caddy/nginx) ke `127.0.0.1:3000`.
-
-## Catatan keamanan
-
-- Jangan pernah meng-commit private key SSH, `.env`, atau file rahasia lain ke repositori
-  (`.ppk` dan `.env` sudah masuk `.gitignore`).
-- Ganti kata sandi akun demo bila dipakai di lingkungan nyata.

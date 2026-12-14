@@ -257,6 +257,22 @@ function parseJurnal(body) {
   const evaluasi = String(body.evaluasi || "").trim();
   const keterangan = String(body.keterangan || "").trim();
 
+  // Detail per siswa (opsional, diisi dari halaman Daftar Hadir).
+  // [{ siswa_id, nama, status }] dengan status H/S/I/A.
+  const STATUS_HADIR = ["H", "S", "I", "A"];
+  let detail = [];
+  if (Array.isArray(body.detail)) {
+    for (const d of body.detail) {
+      if (!d || typeof d !== "object") continue;
+      const status = String(d.status || "").toUpperCase();
+      detail.push({
+        siswa_id: Number(d.siswa_id) || null,
+        nama: String(d.nama || "").trim().slice(0, 200),
+        status: STATUS_HADIR.includes(status) ? status : "H",
+      });
+    }
+  }
+
   const fieldErrors = {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
   if (!/^\d{2}:\d{2}$/.test(jam_mulai)) fieldErrors.jam_mulai = "Jam mulai wajib diisi (format HH:MM).";
@@ -279,6 +295,7 @@ function parseJurnal(body) {
     tanggal, jam_mulai, jam_selesai, kelas, mapel, materi,
     hadir, sakit, izin, alpa,
     tugas, evaluasi, keterangan,
+    detail: detail.length ? JSON.stringify(detail) : null,
     fieldErrors,
   };
 }
@@ -355,16 +372,18 @@ function parsePenanganan(body) {
 function parseBudayaPositif(body) {
   const tanggal = String(body.tanggal || "").trim();
   const kelas = String(body.kelas || "").trim();
+  const angkatan = String(body.angkatan || "").trim();
   const kegiatan = String(body.kegiatan || "").trim();
   const keterangan = String(body.keterangan || "").trim();
 
   const fieldErrors = {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
   if (!kelas || kelas.length > 50) fieldErrors.kelas = "Kelas wajib dipilih.";
+  if (!angkatan || angkatan.length > 50) fieldErrors.angkatan = "Tahun Angkatan wajib dipilih.";
   if (!kegiatan || kegiatan.length > 300) fieldErrors.kegiatan = "Kegiatan wajib diisi, maks 300 karakter.";
   if (keterangan.length > 500) fieldErrors.keterangan = "Keterangan maks 500 karakter.";
 
-  return { tanggal, kelas, kegiatan, keterangan, fieldErrors };
+  return { tanggal, kelas, angkatan, kegiatan, keterangan, fieldErrors };
 }
 
 // Pilihan jenis penilaian untuk halaman Nilai
@@ -375,12 +394,15 @@ function parseNilai(body) {
   const tanggal = String(body.tanggal || "").trim();
   const kelas = String(body.kelas || "").trim();
   const mapel = String(body.mapel || "").trim();
+  const materi = String(body.materi || "").trim();
   const jenis = String(body.jenis || "").trim();
 
   const fieldErrors = {};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fieldErrors.tanggal = "Tanggal wajib diisi (format YYYY-MM-DD).";
   if (!kelas || kelas.length > 50) fieldErrors.kelas = "Kelas wajib dipilih.";
   if (!mapel || mapel.length > 100) fieldErrors.mapel = "Mapel wajib diisi, maks 100 karakter.";
+  if (!materi) fieldErrors.materi = "Materi wajib dipilih.";
+  else if (materi.length > 200) fieldErrors.materi = "Materi maks 200 karakter.";
   if (!NILAI_JENIS.includes(jenis)) fieldErrors.jenis = "Pilih jenis yang sah.";
 
   // Daftar nilai per siswa: [{ siswa_id, nama, skor }]. skor null = belum mengerjakan.
@@ -408,7 +430,7 @@ function parseNilai(body) {
   const terisi = skorList.length;
   const rata_rata = terisi ? skorList.reduce((a, b) => a + b, 0) / terisi : 0;
 
-  return { tanggal, kelas, mapel, jenis, detail, terisi, rata_rata, fieldErrors };
+  return { tanggal, kelas, mapel, materi, jenis, detail, terisi, rata_rata, fieldErrors };
 }
 
 // Simpan gambar (data URI base64) ke folder uploads/<subdir>, kembalikan nama berkas.
@@ -519,11 +541,11 @@ async function handleAPI(req, res, url) {
 
     const info = db
       .prepare(
-        `INSERT INTO jurnal (user_id, tanggal, jam_mulai, jam_selesai, kelas, mapel, materi, hadir, sakit, izin, alpa, tugas, evaluasi, keterangan)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO jurnal (user_id, tanggal, jam_mulai, jam_selesai, kelas, mapel, materi, hadir, sakit, izin, alpa, tugas, evaluasi, keterangan, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(user.id, parsed.tanggal, parsed.jam_mulai, parsed.jam_selesai, parsed.kelas, parsed.mapel, parsed.materi,
-           parsed.hadir, parsed.sakit, parsed.izin, parsed.alpa, parsed.tugas, parsed.evaluasi, parsed.keterangan);
+           parsed.hadir, parsed.sakit, parsed.izin, parsed.alpa, parsed.tugas, parsed.evaluasi, parsed.keterangan, parsed.detail);
 
     const created = db.prepare("SELECT * FROM jurnal WHERE id = ?").get(info.lastInsertRowid);
     return sendJSON(res, 201, { ok: true, data: created });
@@ -554,10 +576,10 @@ async function handleAPI(req, res, url) {
 
     db.prepare(
       `UPDATE jurnal
-       SET tanggal = ?, jam_mulai = ?, jam_selesai = ?, kelas = ?, mapel = ?, materi = ?, hadir = ?, sakit = ?, izin = ?, alpa = ?, tugas = ?, evaluasi = ?, keterangan = ?
+       SET tanggal = ?, jam_mulai = ?, jam_selesai = ?, kelas = ?, mapel = ?, materi = ?, hadir = ?, sakit = ?, izin = ?, alpa = ?, tugas = ?, evaluasi = ?, keterangan = ?, detail = COALESCE(?, detail)
        WHERE id = ? AND user_id = ?`
     ).run(parsed.tanggal, parsed.jam_mulai, parsed.jam_selesai, parsed.kelas, parsed.mapel, parsed.materi,
-          parsed.hadir, parsed.sakit, parsed.izin, parsed.alpa, parsed.tugas, parsed.evaluasi, parsed.keterangan, id, user.id);
+          parsed.hadir, parsed.sakit, parsed.izin, parsed.alpa, parsed.tugas, parsed.evaluasi, parsed.keterangan, parsed.detail, id, user.id);
 
     const updated = db.prepare("SELECT * FROM jurnal WHERE id = ? AND user_id = ?").get(id, user.id);
     return sendJSON(res, 200, { ok: true, data: updated });
@@ -599,6 +621,160 @@ async function handleAPI(req, res, url) {
   }
 
   // ---------------------------------------------------------------------------
+  // Master Data Mapel (dengan materi per mapel)
+  // ---------------------------------------------------------------------------
+  // Validasi & normalisasi mapel + daftar materi
+  function parseMapelPayload(body, id) {
+    const nama = String((body && body.nama) || "").trim();
+    const raw = Array.isArray(body && body.materi) ? body.materi : [];
+    const materi = [];
+    const seen = new Set();
+    for (const m of raw) {
+      const item = String(m == null ? "" : (typeof m === "object" ? m.nama : m)).trim();
+      if (!item) continue;
+      const key = item.toLowerCase();
+      if (seen.has(key)) continue; // buang duplikat
+      seen.add(key);
+      materi.push(item);
+    }
+    const fieldErrors = {};
+    if (!nama) fieldErrors.nama = "Nama mapel wajib diisi.";
+    else if (nama.length > 100) fieldErrors.nama = "Nama mapel maks 100 karakter.";
+    else {
+      const dup = id
+        ? db.prepare("SELECT id FROM mapel WHERE nama = ? COLLATE NOCASE AND id != ?").get(nama, id)
+        : db.prepare("SELECT id FROM mapel WHERE nama = ? COLLATE NOCASE").get(nama);
+      if (dup) fieldErrors.nama = "Nama mapel sudah ada.";
+    }
+    if (!materi.length) fieldErrors.materi = "Minimal satu materi mapel.";
+    else if (materi.some((m) => m.length > 200)) fieldErrors.materi = "Nama materi maks 200 karakter.";
+    return { nama, materi, fieldErrors };
+  }
+
+  function mapelWithMateri(id) {
+    const row = db.prepare("SELECT * FROM mapel WHERE id = ?").get(id);
+    if (!row) return null;
+    row.materi = db.prepare("SELECT id, nama FROM mapel_materi WHERE mapel_id = ? ORDER BY id").all(id);
+    return row;
+  }
+
+  // GET /api/mapel - daftar mata pelajaran beserta materinya
+  if (url.pathname === "/api/mapel" && req.method === "GET") {
+    if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const rows = db.prepare("SELECT id FROM mapel ORDER BY nama COLLATE NOCASE ASC").all();
+    return sendJSON(res, 200, { ok: true, data: rows.map((r) => mapelWithMateri(r.id)) });
+  }
+
+  // POST /api/mapel - tambah mata pelajaran + materi
+  if (url.pathname === "/api/mapel" && req.method === "POST") {
+    if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const body = await readBody(req);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+    const parsed = parseMapelPayload(body, null);
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+    try {
+      db.exec("BEGIN");
+      const info = db.prepare("INSERT INTO mapel (nama) VALUES (?)").run(parsed.nama);
+      const ins = db.prepare("INSERT INTO mapel_materi (mapel_id, nama) VALUES (?, ?)");
+      for (const m of parsed.materi) ins.run(info.lastInsertRowid, m);
+      db.exec("COMMIT");
+      return sendJSON(res, 201, { ok: true, data: mapelWithMateri(info.lastInsertRowid) });
+    } catch {
+      try { db.exec("ROLLBACK"); } catch {}
+      return sendJSON(res, 500, { ok: false, message: "Gagal menyimpan data mapel." });
+    }
+  }
+
+  // PUT /api/mapel/:id - ubah mata pelajaran + daftar materinya
+  if (url.pathname.startsWith("/api/mapel/") && req.method === "PUT") {
+    if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    if (!db.prepare("SELECT id FROM mapel WHERE id = ?").get(id)) {
+      return sendJSON(res, 404, { ok: false, message: "Data mapel tidak ditemukan." });
+    }
+    const body = await readBody(req);
+    if (!body || typeof body !== "object") {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+    const parsed = parseMapelPayload(body, id);
+    if (Object.keys(parsed.fieldErrors).length) {
+      return sendJSON(res, 400, { ok: false, fieldErrors: parsed.fieldErrors, message: "Periksa kembali isian Anda." });
+    }
+    try {
+      db.exec("BEGIN");
+      db.prepare("UPDATE mapel SET nama = ? WHERE id = ?").run(parsed.nama, id);
+      db.prepare("DELETE FROM mapel_materi WHERE mapel_id = ?").run(id);
+      const ins = db.prepare("INSERT INTO mapel_materi (mapel_id, nama) VALUES (?, ?)");
+      for (const m of parsed.materi) ins.run(id, m);
+      db.exec("COMMIT");
+      return sendJSON(res, 200, { ok: true, data: mapelWithMateri(id) });
+    } catch {
+      try { db.exec("ROLLBACK"); } catch {}
+      return sendJSON(res, 500, { ok: false, message: "Gagal menyimpan data mapel." });
+    }
+  }
+
+  // DELETE /api/mapel/:id - hapus mata pelajaran (materi ikut terhapus)
+  if (url.pathname.startsWith("/api/mapel/") && req.method === "DELETE") {
+    if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const id = Number(url.pathname.split("/")[3]);
+    if (!Number.isInteger(id) || id <= 0) return sendJSON(res, 400, { ok: false, message: "ID tidak valid." });
+    const info = db.prepare("DELETE FROM mapel WHERE id = ?").run(id);
+    if (info.changes === 0) return sendJSON(res, 404, { ok: false, message: "Data mapel tidak ditemukan." });
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // POST /api/mapel/import - impor mapel & materi dari CSV (batch)
+  if (url.pathname === "/api/mapel/import" && req.method === "POST") {
+    if (!getSessionUser(req)) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
+    const body = await readBody(req);
+    if (!body || !Array.isArray(body.rows)) {
+      return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
+    }
+    let imported = 0, skipped = 0, materiAdded = 0;
+    const errors = [];
+    try {
+      db.exec("BEGIN");
+      const findMapel = db.prepare("SELECT id FROM mapel WHERE nama = ? COLLATE NOCASE");
+      const insMapel = db.prepare("INSERT INTO mapel (nama) VALUES (?)");
+      const findMateri = db.prepare("SELECT id FROM mapel_materi WHERE mapel_id = ? AND nama = ? COLLATE NOCASE");
+      const insMateri = db.prepare("INSERT INTO mapel_materi (mapel_id, nama) VALUES (?, ?)");
+      body.rows.forEach((r, i) => {
+        const nama = String((r && r.nama) || "").trim();
+        const materi = (Array.isArray(r && r.materi) ? r.materi : [])
+          .map((m) => String(m == null ? "" : m).trim())
+          .filter(Boolean);
+        if (!nama || nama.length > 100) { errors.push(`Baris ${i + 1}: nama mapel tidak valid.`); skipped++; return; }
+        if (!materi.length) { errors.push(`Baris ${i + 1}: materi kosong.`); skipped++; return; }
+        const found = findMapel.get(nama);
+        let mapelId;
+        if (found) {
+          mapelId = found.id;
+        } else {
+          mapelId = insMapel.run(nama).lastInsertRowid;
+          imported++;
+        }
+        for (const m of materi) {
+          if (m.length > 200) { errors.push(`Baris ${i + 1}: materi terlalu panjang.`); continue; }
+          if (findMateri.get(mapelId, m)) continue; // materi sudah ada
+          insMateri.run(mapelId, m);
+          materiAdded++;
+        }
+      });
+      db.exec("COMMIT");
+    } catch {
+      try { db.exec("ROLLBACK"); } catch {}
+      return sendJSON(res, 500, { ok: false, message: "Gagal mengimpor data." });
+    }
+    return sendJSON(res, 200, { ok: true, imported, skipped, materi: materiAdded, errors: errors.slice(0, 20) });
+  }
+
+  // ---------------------------------------------------------------------------
   // Foto KBM (galeri, per-user)
   // ---------------------------------------------------------------------------
   // GET /api/foto - daftar foto milik user yang login
@@ -606,7 +782,7 @@ async function handleAPI(req, res, url) {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: "Belum masuk." });
     const rows = db
-      .prepare("SELECT id, tanggal, kelas, mapel, kegiatan, keterangan, file, created_at FROM foto_kbm WHERE user_id = ? ORDER BY tanggal DESC, id DESC")
+      .prepare("SELECT id, tanggal, kelas, angkatan, mapel, materi, kegiatan, keterangan, file, created_at FROM foto_kbm WHERE user_id = ? ORDER BY tanggal DESC, id DESC")
       .all(user.id);
     return sendJSON(res, 200, { ok: true, data: rows });
   }
@@ -620,7 +796,9 @@ async function handleAPI(req, res, url) {
 
     const tanggal = String(body.tanggal || "").trim();
     const kelas = String(body.kelas || "").trim();
+    const angkatan = String(body.angkatan || "").trim();
     const mapel = String(body.mapel || "").trim();
+    const materi = String(body.materi || "").trim();
     const kegiatan = String(body.kegiatan || "").trim();
     const keterangan = String(body.keterangan || "").trim();
     const image = String(body.image || "");
@@ -641,8 +819,8 @@ async function handleAPI(req, res, url) {
     fs.writeFileSync(path.join(dir, fname), buf);
 
     const info = db
-      .prepare("INSERT INTO foto_kbm (user_id, tanggal, kelas, mapel, kegiatan, keterangan, file) VALUES (?,?,?,?,?,?,?)")
-      .run(user.id, tanggal, kelas, mapel, kegiatan, keterangan, fname);
+      .prepare("INSERT INTO foto_kbm (user_id, tanggal, kelas, angkatan, mapel, materi, kegiatan, keterangan, file) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(user.id, tanggal, kelas, angkatan, mapel, materi, kegiatan, keterangan, fname);
     return sendJSON(res, 200, { ok: true, id: info.lastInsertRowid });
   }
 
@@ -657,11 +835,13 @@ async function handleAPI(req, res, url) {
     if (!body || typeof body !== "object") return sendJSON(res, 400, { ok: false, message: "Data tidak valid." });
     const tanggal = String(body.tanggal || "").trim();
     const kelas = String(body.kelas || "").trim();
+    const angkatan = String(body.angkatan || "").trim();
     const mapel = String(body.mapel || "").trim();
+    const materi = String(body.materi || "").trim();
     const kegiatan = String(body.kegiatan || "").trim();
     const keterangan = String(body.keterangan || "").trim();
-    db.prepare("UPDATE foto_kbm SET tanggal=?, kelas=?, mapel=?, kegiatan=?, keterangan=? WHERE id=?")
-      .run(tanggal, kelas, mapel, kegiatan, keterangan, id);
+    db.prepare("UPDATE foto_kbm SET tanggal=?, kelas=?, angkatan=?, mapel=?, materi=?, kegiatan=?, keterangan=? WHERE id=?")
+      .run(tanggal, kelas, angkatan, mapel, materi, kegiatan, keterangan, id);
     return sendJSON(res, 200, { ok: true });
   }
 
@@ -833,8 +1013,8 @@ async function handleAPI(req, res, url) {
     const file = saved.file;
 
     const info = db
-      .prepare("INSERT INTO budaya_positif (user_id, tanggal, kelas, kegiatan, keterangan, file) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(user.id, parsed.tanggal, parsed.kelas, parsed.kegiatan, parsed.keterangan, file);
+      .prepare("INSERT INTO budaya_positif (user_id, tanggal, kelas, angkatan, kegiatan, keterangan, file) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(user.id, parsed.tanggal, parsed.kelas, parsed.angkatan, parsed.kegiatan, parsed.keterangan, file);
 
     const created = db.prepare("SELECT * FROM budaya_positif WHERE id = ?").get(info.lastInsertRowid);
     return sendJSON(res, 201, { ok: true, data: created });
@@ -875,8 +1055,8 @@ async function handleAPI(req, res, url) {
     }
 
     db.prepare(
-      "UPDATE budaya_positif SET tanggal = ?, kelas = ?, kegiatan = ?, keterangan = ?, file = ? WHERE id = ? AND user_id = ?"
-    ).run(parsed.tanggal, parsed.kelas, parsed.kegiatan, parsed.keterangan, file, id, user.id);
+      "UPDATE budaya_positif SET tanggal = ?, kelas = ?, angkatan = ?, kegiatan = ?, keterangan = ?, file = ? WHERE id = ? AND user_id = ?"
+    ).run(parsed.tanggal, parsed.kelas, parsed.angkatan, parsed.kegiatan, parsed.keterangan, file, id, user.id);
 
     const updated = db.prepare("SELECT * FROM budaya_positif WHERE id = ? AND user_id = ?").get(id, user.id);
     return sendJSON(res, 200, { ok: true, data: updated });
@@ -927,8 +1107,8 @@ async function handleAPI(req, res, url) {
     }
 
     const info = db
-      .prepare("INSERT INTO nilai (user_id, tanggal, kelas, mapel, jenis, terisi, rata_rata, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(user.id, parsed.tanggal, parsed.kelas, parsed.mapel, parsed.jenis, parsed.terisi, parsed.rata_rata, JSON.stringify(parsed.detail));
+      .prepare("INSERT INTO nilai (user_id, tanggal, kelas, mapel, materi, jenis, terisi, rata_rata, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(user.id, parsed.tanggal, parsed.kelas, parsed.mapel, parsed.materi, parsed.jenis, parsed.terisi, parsed.rata_rata, JSON.stringify(parsed.detail));
 
     const created = db.prepare("SELECT * FROM nilai WHERE id = ?").get(info.lastInsertRowid);
     return sendJSON(res, 201, { ok: true, data: created });
@@ -957,8 +1137,8 @@ async function handleAPI(req, res, url) {
     }
 
     db.prepare(
-      "UPDATE nilai SET tanggal = ?, kelas = ?, mapel = ?, jenis = ?, terisi = ?, rata_rata = ?, detail = ? WHERE id = ? AND user_id = ?"
-    ).run(parsed.tanggal, parsed.kelas, parsed.mapel, parsed.jenis, parsed.terisi, parsed.rata_rata, JSON.stringify(parsed.detail), id, user.id);
+      "UPDATE nilai SET tanggal = ?, kelas = ?, mapel = ?, materi = ?, jenis = ?, terisi = ?, rata_rata = ?, detail = ? WHERE id = ? AND user_id = ?"
+    ).run(parsed.tanggal, parsed.kelas, parsed.mapel, parsed.materi, parsed.jenis, parsed.terisi, parsed.rata_rata, JSON.stringify(parsed.detail), id, user.id);
 
     const updated = db.prepare("SELECT * FROM nilai WHERE id = ? AND user_id = ?").get(id, user.id);
     return sendJSON(res, 200, { ok: true, data: updated });

@@ -120,6 +120,7 @@ db.exec(`
     tugas TEXT,
     evaluasi TEXT,
     keterangan TEXT,
+    detail TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
@@ -145,8 +146,37 @@ db.exec(`
   db.exec("UPDATE jurnal SET jam_selesai = jam_mulai WHERE jam_selesai = ''");
 }
 
+// Migrasi: kolom detail (daftar hadir per siswa, JSON) pada tabel jurnal
+{
+  const cols = db.prepare("PRAGMA table_info(jurnal)").all().map((c) => c.name);
+  if (!cols.includes("detail")) {
+    db.exec("ALTER TABLE jurnal ADD COLUMN detail TEXT");
+  }
+}
+
 // Index agar pencarian jurnal per user cepat
 db.exec("CREATE INDEX IF NOT EXISTS idx_jurnal_user ON jurnal(user_id)");
+
+// Tabel master data mata pelajaran
+db.exec(`
+  CREATE TABLE IF NOT EXISTS mapel (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+// Materi per mata pelajaran (satu mapel memiliki satu atau lebih materi)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS mapel_materi (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mapel_id INTEGER NOT NULL,
+    nama TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (mapel_id) REFERENCES mapel(id) ON DELETE CASCADE
+  );
+`);
+db.exec("CREATE INDEX IF NOT EXISTS idx_mapel_materi_mapel ON mapel_materi(mapel_id)");
 
 // Tabel master data siswa (halaman Master Data)
 // Tabel master data siswa (halaman Master Data)
@@ -213,7 +243,9 @@ db.exec(`
     user_id INTEGER,
     tanggal TEXT,
     kelas TEXT,
+    angkatan TEXT,
     mapel TEXT,
+    materi TEXT,
     kegiatan TEXT,
     keterangan TEXT,
     file TEXT NOT NULL,
@@ -254,6 +286,7 @@ db.exec(`
     user_id INTEGER,
     tanggal TEXT NOT NULL,
     kelas TEXT NOT NULL,
+    angkatan TEXT,
     kegiatan TEXT NOT NULL,
     keterangan TEXT,
     file TEXT,
@@ -272,6 +305,7 @@ db.exec(`
     tanggal TEXT NOT NULL,
     kelas TEXT NOT NULL,
     mapel TEXT NOT NULL,
+    materi TEXT,
     jenis TEXT NOT NULL,
     terisi INTEGER NOT NULL DEFAULT 0,
     rata_rata REAL NOT NULL DEFAULT 0,
@@ -285,6 +319,22 @@ db.exec(`
   const cols = db.prepare("PRAGMA table_info(nilai)").all().map((c) => c.name);
   if (!cols.includes("detail")) {
     db.exec("ALTER TABLE nilai ADD COLUMN detail TEXT");
+  }
+}
+
+// Migrasi: kolom materi (foto_kbm, nilai) dan angkatan (foto_kbm, budaya_positif)
+{
+  for (const tabel of ["foto_kbm", "nilai"]) {
+    const cols = db.prepare(`PRAGMA table_info(${tabel})`).all().map((c) => c.name);
+    if (!cols.includes("materi")) {
+      db.exec(`ALTER TABLE ${tabel} ADD COLUMN materi TEXT`);
+    }
+  }
+  for (const tabel of ["foto_kbm", "budaya_positif"]) {
+    const cols = db.prepare(`PRAGMA table_info(${tabel})`).all().map((c) => c.name);
+    if (!cols.includes("angkatan")) {
+      db.exec(`ALTER TABLE ${tabel} ADD COLUMN angkatan TEXT`);
+    }
   }
 }
 

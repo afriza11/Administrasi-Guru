@@ -70,12 +70,11 @@ body {
 .nav {
   list-style: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin: 0;
   padding: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 .nav a {
@@ -121,6 +120,49 @@ body {
 }
 
 .nav .icon { width: 20px; text-align: center; font-size: 16px; }
+
+/* Dropdown menu navigasi (Master Data) */
+.nav-dropdown { position: relative; }
+.nav-parent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-parent:hover { background: rgba(91, 108, 255, 0.08); }
+.nav-parent.active { background: var(--primary); color: #fff; font-weight: 600; }
+.nav-parent .caret { font-size: 11px; }
+.nav-dropdown .submenu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  min-width: 200px;
+  padding: 6px;
+  margin: 0;
+  list-style: none;
+  background: #fff;
+  border: 1px solid var(--card-border, #e2e5f0);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(20, 30, 60, 0.16);
+}
+.nav-dropdown.open .submenu { display: block; }
+.nav-dropdown .submenu a {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 7px;
+}
+.nav-dropdown .submenu a.active { background: var(--primary); color: #fff; }
 
 /* ---------------- Main ---------------- */
 .main { min-width: 0; display: flex; flex-direction: column; }
@@ -221,6 +263,7 @@ body {
 .panel-search #btnAddPenanganan { margin-left: auto; }
 .panel-search #btnAddBudaya { margin-left: auto; }
 .panel-search #btnAddNilai { margin-left: auto; }
+.panel-search #btnAddDaftarHadir { margin-left: auto; }
 
 .placeholder {
   border: 2px dashed var(--card-border);
@@ -359,7 +402,7 @@ body {
   transition: max-height 0.35s ease, opacity 0.3s ease;
 }
 .inline-form.show {
-  max-height: 1000px;
+  max-height: 2000px;
   opacity: 1;
 }
 .inline-form-body {
@@ -410,6 +453,30 @@ body {
 .nilai-siswa-row .nilai-input:focus { border-color: var(--primary); }
 .nilai-summary { margin-top: 8px; font-size: 13px; color: var(--muted); }
 .nilai-summary strong { color: var(--text); }
+
+/* Tombol status kehadiran H/S/I/A (form Daftar Hadir) */
+.absen-group {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.absen-btn {
+  width: 32px;
+  height: 28px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  background: #fff;
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.absen-btn:hover { border-color: var(--primary); }
+.absen-btn.active[data-status="H"] { background: #e8f7ee; color: #1e7e34; border-color: #1e7e34; }
+.absen-btn.active[data-status="S"] { background: #fff4e0; color: #b26a00; border-color: #b26a00; }
+.absen-btn.active[data-status="I"] { background: #eef0ff; color: #3f51b5; border-color: #3f51b5; }
+.absen-btn.active[data-status="A"] { background: #fdecec; color: #c0392b; border-color: #c0392b; }
 
 /* ---------------- Pagination ---------------- */
 .pagination {
@@ -513,8 +580,10 @@ body {
   gap: 10px;
 }
 .modal-body .field-row.four { grid-template-columns: repeat(4, 1fr); }
+.modal-body .field-row.three { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 520px) {
   .modal-body .field-row,
+  .modal-body .field-row.three,
   .modal-body .field-row.four { grid-template-columns: repeat(2, 1fr); }
 }
 
@@ -567,6 +636,39 @@ body {
 }
 
 .modal-body textarea { resize: vertical; }
+
+/* Catatan kecil di bawah field */
+.modal-body .form-hint {
+  margin: -6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Field yang hanya bisa dibaca (mis. jumlah kehadiran di Jurnal) */
+.modal-body input[readonly] {
+  background: rgba(91, 108, 255, 0.05);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* Baris materi mapel (form Master Data Mapel) */
+.materi-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.materi-row .materi-input { flex: 1; }
+.btn-remove-materi {
+  flex-shrink: 0;
+  width: 38px;
+  font-size: 13px;
+  color: var(--error, #c0392b);
+  background: transparent;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.btn-remove-materi:hover { background: rgba(192, 57, 43, 0.08); border-color: var(--error, #c0392b); }
 
 .modal-body input:focus,
 .modal-body select:focus,

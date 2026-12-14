@@ -1,2 +1,4 @@
 *.ppk
 .env
+.csv
+db_backup_*.db

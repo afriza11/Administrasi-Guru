@@ -54,12 +54,14 @@
     "foto-kbm": "Foto KBM",
     "guru-wali": "Guru Wali",
     "budaya-positif": "Budaya Positif",
-    "master-data": "Master Data",
+    "master-data-siswa": "Master Data Siswa",
+    "master-data-mapel": "Master Data Mata Pelajaran",
     "pengaturan": "Pengaturan",
   };
 
   function navigate() {
-    const hash = location.hash.replace("#/", "") || "jurnal";
+    let hash = location.hash.replace("#/", "") || "jurnal";
+    if (hash === "master-data") hash = "master-data-siswa"; // alias tautan lama
     let page = PAGES[hash] ? hash : "jurnal";
 
     // Guru tidak boleh mengakses halaman Pengaturan
@@ -74,6 +76,12 @@
       a.classList.toggle("active", a.dataset.page === page);
     });
 
+    // Menu induk "Master Data" ikut aktif saat salah satu submenunya dibuka
+    const mdParent = document.getElementById("navMasterData");
+    if (mdParent) {
+      mdParent.classList.toggle("active", page === "master-data-siswa" || page === "master-data-mapel");
+    }
+
     // Tandai tombol Pengaturan di kanan atas saat halaman itu aktif
     const settingsBtn = document.getElementById("settingsBtn");
     if (settingsBtn) {
@@ -84,6 +92,123 @@
   }
 
   window.addEventListener("hashchange", navigate);
+
+  // ---------- Master Data Mapel: dropdown Mapel & Materi ----------
+  // Cache daftar mapel+materi agar tidak request berulang. Set null untuk memuat ulang.
+  let mapelMasterCache = null;
+  function loadMapelMaster(force) {
+    if (mapelMasterCache && !force) return Promise.resolve(mapelMasterCache);
+    return fetch("/api/mapel")
+      .then((r) => r.json())
+      .then((d) => { mapelMasterCache = (d && d.data) || []; return mapelMasterCache; })
+      .catch(() => { mapelMasterCache = []; return mapelMasterCache; });
+  }
+  function escapeAttr(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function fillMapelSelect(select, selected, placeholder) {
+    if (!select) return;
+    const list = mapelMasterCache || [];
+    select.innerHTML = `<option value="">${placeholder || "— Pilih Mapel —"}</option>` +
+      list.map((m) => `<option value="${escapeAttr(m.nama)}">${escapeAttr(m.nama)}</option>`).join("");
+    if (selected && list.some((m) => m.nama === selected)) select.value = selected;
+  }
+  function fillMateriSelect(select, mapelNama, selected, placeholder) {
+    if (!select) return;
+    const m = (mapelMasterCache || []).find((x) => x.nama === mapelNama);
+    const list = (m && m.materi) || [];
+    select.innerHTML = `<option value="">${placeholder || "— Pilih Materi —"}</option>` +
+      list.map((x) => `<option value="${escapeAttr(x.nama)}">${escapeAttr(x.nama)}</option>`).join("");
+    if (selected && list.some((x) => x.nama === selected)) select.value = selected;
+  }
+
+  // ---------- Paging bersama (maks 50 baris per halaman) ----------
+  const PAGE_SIZE = 50;
+  function createPager(containerId, onChange) {
+    const el = document.getElementById(containerId);
+    let page = 1;
+
+    function render(total) {
+      if (!el) return;
+      const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > totalPages) page = totalPages;
+      if (page < 1) page = 1;
+      if (totalPages <= 1) { el.innerHTML = ""; return; }
+
+      const btn = (label, p, opts) =>
+        `<button type="button" class="page-btn${opts.active ? " active" : ""}"${opts.disabled ? " disabled" : ""} data-page="${p}">${label}</button>`;
+      const parts = [btn("‹ Sebelumnya", page - 1, { disabled: page === 1 })];
+
+      const pages = [];
+      if (totalPages <= 9) {
+        for (let p = 1; p <= totalPages; p++) pages.push(p);
+      } else {
+        pages.push(1);
+        const start = Math.max(2, page - 2), end = Math.min(totalPages - 1, page + 2);
+        if (start > 2) pages.push("...");
+        for (let p = start; p <= end; p++) pages.push(p);
+        if (end < totalPages - 1) pages.push("...");
+        pages.push(totalPages);
+      }
+      pages.forEach((p) => {
+        if (p === "...") parts.push('<span class="page-ellipsis">…</span>');
+        else parts.push(btn(String(p), p, { active: p === page }));
+      });
+
+      parts.push(btn("Berikutnya ›", page + 1, { disabled: page === totalPages }));
+      el.innerHTML = parts.join("");
+
+      el.querySelectorAll(".page-btn").forEach((b) => {
+        if (b.disabled) return;
+        b.addEventListener("click", () => {
+          const p = Number(b.dataset.page);
+          if (p >= 1 && p <= totalPages && p !== page) { page = p; onChange(); }
+        });
+      });
+    }
+
+    return {
+      // Baris yang ditampilkan + offset nomor urut.
+      // Bila sedang difilter/dicari, semua baris ditampilkan tanpa paging.
+      view(list, filtered) {
+        if (filtered) {
+          if (el) el.innerHTML = "";
+          return { rows: list, offset: 0 };
+        }
+        render(list.length);
+        return {
+          rows: list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+          offset: (page - 1) * PAGE_SIZE,
+        };
+      },
+      slice: (list) => list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+      offset: () => (page - 1) * PAGE_SIZE,
+      render,
+      reset() { page = 1; },
+    };
+  }
+
+  // ---------- Dropdown menu Master Data ----------
+  (function initNavDropdown() {
+    const group = document.getElementById("navMasterDataGroup");
+    const parent = document.getElementById("navMasterData");
+    if (!group || !parent) return;
+    parent.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = group.classList.toggle("open");
+      parent.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    document.addEventListener("click", () => {
+      group.classList.remove("open");
+      parent.setAttribute("aria-expanded", "false");
+    });
+    group.querySelectorAll(".submenu a").forEach((a) =>
+      a.addEventListener("click", () => {
+        group.classList.remove("open");
+        parent.setAttribute("aria-expanded", "false");
+      }));
+  })();
 
   // ---------- Logout ----------
   document.getElementById("logoutBtn").addEventListener("click", async function () {
@@ -97,8 +222,14 @@
   // ---------- Jurnal ----------
   initJurnal();
 
+  // ---------- Daftar Hadir ----------
+  initDaftarHadir();
+
   // ---------- Master Data: Siswa ----------
   initSiswa();
+
+  // ---------- Master Data: Mapel ----------
+  initMapel();
 
   // ---------- Foto KBM ----------
   initFotoKBM();
@@ -111,6 +242,548 @@
 
   // ---------- Nilai ----------
   initNilai();
+
+  // ---------- Rekap Siswa ----------
+  initRekapSiswa();
+
+  // ---------- Master Data: Mapel ----------
+  function initMapel() {
+    const modal = document.getElementById("mapelModal");
+    const openBtn = document.getElementById("btnAddMapel");
+    const closeBtn = document.getElementById("mapelModalClose");
+    const cancelBtn = document.getElementById("mapelCancel");
+    const form = document.getElementById("mapelForm");
+    const formError = document.getElementById("mapelFormError");
+    const submitBtn = document.getElementById("mapelSubmit");
+    const tbody = document.getElementById("mapelBody");
+    const searchInput = document.getElementById("mapelSearchInput");
+    const searchClear = document.getElementById("mapelSearchClear");
+    const title = document.getElementById("mapelModalTitle");
+    const pager = createPager("mapelPagination", renderRows);
+    const materiList = document.getElementById("mapelMateriList");
+    const addMateriBtn = document.getElementById("btnAddMateri");
+
+    if (!modal || !openBtn || !form) return;
+
+    let rows = [];
+    let editingId = null;
+    let searchTerm = "";
+
+    function escapeHtml(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function setErr(field, msg) {
+      const el = document.getElementById("err_m_" + field);
+      if (el) el.textContent = msg;
+      const wrap = el ? el.closest(".field") : null;
+      if (wrap) wrap.classList.toggle("invalid", !!msg);
+    }
+    function clearErrors() {
+      form.querySelectorAll(".field.invalid").forEach((f) => f.classList.remove("invalid"));
+      form.querySelectorAll(".error").forEach((el) => (el.textContent = ""));
+      formError.textContent = "";
+      formError.classList.remove("show");
+    }
+
+    function getFiltered() {
+      if (!searchTerm) return rows;
+      const q = searchTerm.toLowerCase();
+      return rows.filter((r) => {
+        const hay = [r.nama, ...(r.materi || []).map((m) => m.nama)].join(" ").toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    // ---------- Baris input materi (bisa lebih dari satu) ----------
+    function addMateriRow(value) {
+      if (!materiList) return;
+      const row = document.createElement("div");
+      row.className = "materi-row";
+      row.innerHTML = `<input type="text" class="materi-input" maxlength="200" placeholder="Nama materi" value="${escapeHtml(value || "")}" />
+        <button type="button" class="btn-remove-materi" title="Hapus materi" aria-label="Hapus materi">✖</button>`;
+      row.querySelector(".btn-remove-materi").addEventListener("click", () => row.remove());
+      materiList.appendChild(row);
+    }
+    function clearMateriRows() {
+      if (materiList) materiList.innerHTML = "";
+    }
+    function getMateriValues() {
+      return [...(materiList ? materiList.querySelectorAll(".materi-input") : [])]
+        .map((i) => i.value.trim())
+        .filter(Boolean);
+    }
+
+    function renderRows() {
+      if (!tbody) return;
+      const list = getFiltered();
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-row">Belum ada data mapel. Klik "+ Tambah Mapel".</td></tr>';
+        pager.render(0);
+        return;
+      }
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-row">Tidak ada mapel yang cocok.</td></tr>';
+        pager.render(0);
+        return;
+      }
+      const view = pager.view(list, !!searchTerm);
+      tbody.innerHTML = view.rows.map((r, i) => `<tr>
+        <td>${view.offset + i + 1}</td>
+        <td>${escapeHtml(r.nama)}</td>
+        <td>${(r.materi || []).map((m) => `<span class="chip chip-bk">${escapeHtml(m.nama)}</span>`).join(" ") || "-"}</td>
+        <td class="cell-actions">
+          <button class="btn-edit" data-edit="${r.id}" title="Edit" aria-label="Edit">✏️</button>
+          <button class="btn-delete" data-del="${r.id}" title="Hapus" aria-label="Hapus">🗑️</button>
+        </td>
+      </tr>`).join("");
+      tbody.querySelectorAll("[data-edit]").forEach((b) =>
+        b.addEventListener("click", () => openEdit(Number(b.dataset.edit))));
+      tbody.querySelectorAll("[data-del]").forEach((b) =>
+        b.addEventListener("click", () => deleteRow(Number(b.dataset.del))));
+    }
+
+    function loadRows() {
+      mapelMasterCache = null; // data master berubah: paksa halaman lain memuat ulang
+      fetch("/api/mapel")
+        .then((r) => r.json())
+        .then((d) => { rows = (d && d.data) || []; renderRows(); })
+        .catch(() => {
+          if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="empty-row">Gagal memuat data.</td></tr>';
+        });
+    }
+
+    function openModal(t) {
+      if (title) title.textContent = t;
+      modal.classList.add("show");
+      modal.setAttribute("aria-hidden", "false");
+      setTimeout(() => document.getElementById("m_nama").focus(), 50);
+    }
+    function closeModal() {
+      modal.classList.remove("show");
+      modal.setAttribute("aria-hidden", "true");
+    }
+    function openEdit(id) {
+      const row = rows.find((r) => r.id === id);
+      if (!row) return;
+      editingId = id;
+      form.reset();
+      clearErrors();
+      form.nama.value = row.nama || "";
+      clearMateriRows();
+      (row.materi || []).forEach((m) => addMateriRow(m.nama));
+      if (!(row.materi || []).length) addMateriRow("");
+      submitBtn.textContent = "Simpan Perubahan";
+      openModal("Edit Mapel");
+    }
+    async function deleteRow(id) {
+      const row = rows.find((r) => r.id === id);
+      if (!confirm(`Hapus mapel "${row ? row.nama : ""}"?`)) return;
+      try {
+        const res = await fetch(`/api/mapel/${id}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) loadRows();
+        else alert(data.message || "Gagal menghapus data.");
+      } catch {
+        alert("Tidak dapat terhubung ke server.");
+      }
+    }
+
+    openBtn.addEventListener("click", () => {
+      editingId = null;
+      form.reset();
+      clearErrors();
+      clearMateriRows();
+      addMateriRow("");
+      submitBtn.textContent = "Simpan";
+      openModal("Tambah Mapel");
+    });
+    if (closeBtn) closeBtn.addEventListener("click", closeModal);
+    if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
+    modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && modal.classList.contains("show")) closeModal();
+    });
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      clearErrors();
+      const nama = form.nama.value.trim();
+      const materi = getMateriValues();
+      if (!nama) { setErr("nama", "Nama mapel wajib diisi."); return; }
+      if (!materi.length) { setErr("materi", "Minimal satu materi mapel."); return; }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Menyimpan...";
+      try {
+        const url = editingId ? `/api/mapel/${editingId}` : "/api/mapel";
+        const res = await fetch(url, {
+          method: editingId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nama, materi }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) { closeModal(); loadRows(); return; }
+        if (data.fieldErrors) {
+          if (data.fieldErrors.nama) setErr("nama", data.fieldErrors.nama);
+          if (data.fieldErrors.materi) setErr("materi", data.fieldErrors.materi);
+        }
+        formError.textContent = data.message || "Gagal menyimpan. Coba lagi.";
+        formError.classList.add("show");
+      } catch {
+        formError.textContent = "Tidak dapat terhubung ke server.";
+        formError.classList.add("show");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = editingId ? "Simpan Perubahan" : "Simpan";
+      }
+    });
+
+    if (addMateriBtn) addMateriBtn.addEventListener("click", () => addMateriRow(""));
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        searchTerm = searchInput.value.trim();
+        pager.reset();
+        renderRows();
+      });
+    }
+    if (searchClear) {
+      searchClear.addEventListener("click", () => {
+        searchTerm = "";
+        if (searchInput) searchInput.value = "";
+        pager.reset();
+        renderRows();
+      });
+    }
+
+    // ---------- Import CSV ----------
+    // Format: header "Nama Mapel, Materi". Beberapa materi dalam satu sel
+    // dipisahkan tanda | . Pemisah kolom ( , ; tab ) dideteksi otomatis.
+    function parseCsvText(text) {
+      text = String(text).replace(/^﻿/, ""); // buang BOM UTF-8 dari Excel
+      const firstLine = text.split(/\r?\n/, 1)[0] || "";
+      const candidates = [",", ";", "\t", "|"].map((d) => [d, firstLine.split(d).length - 1]);
+      candidates.sort((a, b) => b[1] - a[1]);
+      const delim = candidates[0][1] > 0 ? candidates[0][0] : ",";
+      const rows = [];
+      let row = [], field = "", inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inQuotes) {
+          if (ch === '"') {
+            if (text[i + 1] === '"') { field += '"'; i++; }
+            else inQuotes = false;
+          } else field += ch;
+          continue;
+        }
+        if (ch === '"') { if (field === "") inQuotes = true; else field += ch; }
+        else if (ch === delim) { row.push(field); field = ""; }
+        else if (ch === "\r") { /* abaikan */ }
+        else if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+        else field += ch;
+      }
+      if (field !== "" || row.length) { row.push(field); rows.push(row); }
+      return rows;
+    }
+
+    function parseMapelCsv(text) {
+      const raw = parseCsvText(text);
+      if (!raw.length) return null;
+      const header = raw[0].map((h) => String(h || "").trim().toLowerCase().replace(/\s+/g, " "));
+      const findCol = (names) => header.findIndex((h) => names.includes(h));
+      const iNama = findCol(["nama mapel", "mapel", "nama", "mata pelajaran"]);
+      const iMateri = findCol(["materi", "materi mapel", "daftar materi"]);
+      if (iNama === -1) return null;
+      const out = [];
+      for (let r = 1; r < raw.length; r++) {
+        const cells = raw[r];
+        if (!cells.some((c) => String(c).trim() !== "")) continue; // lewati baris kosong
+        const nama = String(cells[iNama] ?? "").trim();
+        const materi = (iMateri >= 0 ? String(cells[iMateri] ?? "") : "")
+          .split("|").map((s) => s.trim()).filter(Boolean);
+        out.push({ nama, materi });
+      }
+      return out;
+    }
+
+    const importBtn = document.getElementById("btnImportMapel");
+    const csvInput = document.getElementById("mapelCsvInput");
+    if (importBtn && csvInput) {
+      importBtn.addEventListener("click", () => {
+        csvInput.value = "";
+        csvInput.click();
+      });
+      csvInput.addEventListener("change", async () => {
+        const file = csvInput.files && csvInput.files[0];
+        if (!file) return;
+        try {
+          const rowsImport = parseMapelCsv(await file.text());
+          if (!rowsImport || !rowsImport.length) {
+            alert("File CSV kosong atau kolomnya tidak dikenali.\nPastikan baris pertama adalah header: Nama Mapel, Materi\n(Pisahkan beberapa materi dalam satu sel dengan tanda |)");
+            return;
+          }
+          if (!confirm(`Akan mengimpor ${rowsImport.length} baris mapel dari "${file.name}". Lanjutkan?`)) return;
+
+          const res = await fetch("/api/mapel/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ rows: rowsImport }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok) {
+            loadRows();
+            let msg = `Impor selesai.\nMapel baru: ${data.imported}\nMateri ditambahkan: ${data.materi}\nBaris dilewati: ${data.skipped}`;
+            if (data.errors && data.errors.length) msg += "\n\nCatatan:\n" + data.errors.join("\n");
+            alert(msg);
+          } else {
+            alert(data.message || "Gagal mengimpor data.");
+          }
+        } catch (err) {
+          alert("Gagal membaca file: " + err.message);
+        }
+      });
+    }
+
+    loadRows();
+  }
+
+  // ---------- Rekap Siswa: laporan kehadiran per bulan ----------
+  // Sumber data: master data siswa (NIS/nama/JK) + detail daftar hadir (H/S/I/A).
+  function initRekapSiswa() {
+    const tbody = document.getElementById("rekapBody");
+    const monthSel = document.getElementById("rekapMonth");
+    const yearSel = document.getElementById("rekapYear");
+    const kelasSel = document.getElementById("rekapKelas");
+    const angkatanSel = document.getElementById("rekapAngkatan");
+    const filterReset = document.getElementById("rekapFilterReset");
+    const exportBtn = document.getElementById("btnExportRekap");
+    const pager = createPager("rekapPagination", renderRows);
+
+    if (!tbody) return;
+
+    let siswaRows = [];
+    let jurnalRows = [];
+
+    function escapeHtml(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    // Minggu ke berapa dalam 1 bulan: tanggal 1-7 = M1, 8-14 = M2, dst.
+    const weekOf = (day) => Math.min(5, Math.max(1, Math.ceil(day / 7)));
+    function statusOf(pct) {
+      if (pct >= 90) return { label: "Sangat Baik", cls: "chip-done" };
+      if (pct >= 80) return { label: "Baik", cls: "chip-bk" };
+      if (pct >= 70) return { label: "Cukup", cls: "chip-monitor" };
+      return { label: "Kurang", cls: "chip-eskalasi" };
+    }
+
+    function populateYears() {
+      if (!yearSel) return;
+      const cur = yearSel.value;
+      const years = [...new Set(
+        jurnalRows.map((r) => (/^(\d{4})/.exec(String(r.tanggal || "")) || [])[1]).filter(Boolean)
+      )].sort();
+      yearSel.innerHTML = '<option value="">Semua Tahun</option>' +
+        years.map((y) => `<option value="${y}">${y}</option>`).join("");
+      if (years.includes(cur)) yearSel.value = cur;
+    }
+
+    function populateKelas() {
+      if (!kelasSel) return;
+      const cur = kelasSel.value;
+      const kelas = [...new Set(
+        siswaRows.map((s) => String(s.kelas || "").trim()).filter(Boolean)
+      )].sort((a, b) => a.localeCompare(b, "id", { sensitivity: "base" }));
+      kelasSel.innerHTML = '<option value="">Semua Kelas</option>' +
+        kelas.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join("");
+      if (kelas.includes(cur)) kelasSel.value = cur;
+    }
+
+    function populateAngkatan() {
+      if (!angkatanSel) return;
+      const cur = angkatanSel.value;
+      const list = [...new Set(
+        siswaRows.map((s) => String(s.tahun || "").trim()).filter(Boolean)
+      )].sort((a, b) => b.localeCompare(a, "id", { numeric: true }));
+      angkatanSel.innerHTML = '<option value="">Semua Angkatan</option>' +
+        list.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("");
+      if (list.includes(cur)) angkatanSel.value = cur;
+    }
+
+    function computeRows() {
+      const year = yearSel ? yearSel.value : "";
+      const month = monthSel ? monthSel.value : "";
+      const kelasFilter = kelasSel ? kelasSel.value : "";
+      const angkatanFilter = angkatanSel ? angkatanSel.value : "";
+
+      // Kumpulkan status per siswa (dari detail daftar hadir) pada periode terpilih
+      const per = new Map();
+      for (const j of jurnalRows) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(j.tanggal || ""));
+        if (!m) continue;
+        if (year && m[1] !== year) continue;
+        if (month && m[2] !== month) continue;
+        let detail = [];
+        try { detail = j.detail ? JSON.parse(j.detail) : []; } catch { detail = []; }
+        if (!detail.length) continue;
+        const w = weekOf(Number(m[3])) - 1;
+        for (const d of detail) {
+          const key = d.siswa_id != null ? "id:" + d.siswa_id : "nm:" + String(d.nama || "").trim().toLowerCase();
+          let agg = per.get(key);
+          if (!agg) { agg = { key, nama: d.nama || "", m: [0, 0, 0, 0, 0], H: 0, I: 0, S: 0, A: 0 }; per.set(key, agg); }
+          const st = ["H", "S", "I", "A"].includes(d.status) ? d.status : "H";
+          if (st === "H") { agg.H++; agg.m[w]++; }
+          else if (st === "S") agg.S++;
+          else if (st === "I") agg.I++;
+          else agg.A++;
+        }
+      }
+
+      function makeRow(s, agg) {
+        const m = agg ? agg.m : [0, 0, 0, 0, 0];
+        const H = agg ? agg.H : 0, I = agg ? agg.I : 0, S = agg ? agg.S : 0, A = agg ? agg.A : 0;
+        const total = H + I + S + A;
+        const pct = total ? (H / total) * 100 : 0;
+        return {
+          nis: s ? s.nis : "-",
+          nama: s ? s.nama : (agg && agg.nama) || "(tidak dikenal)",
+          jk: s ? s.jk : "-",
+          m, H, I, S, A,
+          pct,
+          status: statusOf(pct),
+        };
+      }
+
+      // Tampilkan SEMUA siswa; siswa tanpa data kehadiran dihitung 0.
+      const out = [];
+      const used = new Set();
+      for (const s of siswaRows) {
+        if (kelasFilter && String(s.kelas || "") !== kelasFilter) continue;
+        if (angkatanFilter && String(s.tahun || "") !== angkatanFilter) continue;
+        const kId = "id:" + s.id;
+        const kNm = "nm:" + String(s.nama || "").trim().toLowerCase();
+        const agg = per.get(kId) || per.get(kNm) || null;
+        if (per.has(kId)) used.add(kId);
+        if (per.has(kNm)) used.add(kNm);
+        out.push(makeRow(s, agg));
+      }
+      // Entri kehadiran milik siswa yang sudah tidak ada di master data
+      if (!kelasFilter && !angkatanFilter) {
+        for (const agg of per.values()) {
+          if (used.has(agg.key)) continue;
+          out.push(makeRow(null, agg));
+        }
+      }
+      out.sort((a, b) => String(a.nama).localeCompare(String(b.nama), "id", { sensitivity: "base" }));
+      return out;
+    }
+
+    function renderRows() {
+      const list = computeRows();
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="14" class="empty-row">Belum ada data kehadiran pada periode ini.</td></tr>';
+        pager.render(0);
+        return;
+      }
+      const view = pager.view(list, !!((monthSel && monthSel.value) || (yearSel && yearSel.value) || (kelasSel && kelasSel.value) || (angkatanSel && angkatanSel.value)));
+      tbody.innerHTML = view.rows.map((r) => `<tr>
+        <td>${escapeHtml(r.nis || "-")}</td>
+        <td>${escapeHtml(r.nama)}</td>
+        <td>${escapeHtml(r.jk || "-")}</td>
+        ${r.m.map((n) => `<td>${n}</td>`).join("")}
+        <td>${r.H}</td>
+        <td>${r.I}</td>
+        <td>${r.S}</td>
+        <td>${r.A}</td>
+        <td>${r.pct.toFixed(1)}%</td>
+        <td><span class="chip ${r.status.cls}">${r.status.label}</span></td>
+      </tr>`).join("");
+    }
+
+    function loadData() {
+      Promise.all([
+        fetch("/api/siswa").then((r) => r.json()).catch(() => ({})),
+        fetch("/api/jurnal").then((r) => r.json()).catch(() => ({})),
+      ]).then(([ds, dj]) => {
+        siswaRows = (ds && ds.data) || [];
+        jurnalRows = (dj && dj.data) || [];
+        populateYears();
+        populateKelas();
+        populateAngkatan();
+        renderRows();
+      });
+    }
+
+    function exportExcel() {
+      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
+      const list = computeRows();
+      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet("Rekap Siswa");
+      ws.columns = [
+        { header: "NIS", key: "nis", width: 14 },
+        { header: "Nama Siswa", key: "nama", width: 30 },
+        { header: "Jenis Kelamin", key: "jk", width: 8 },
+        { header: "M1", key: "m1", width: 6 },
+        { header: "M2", key: "m2", width: 6 },
+        { header: "M3", key: "m3", width: 6 },
+        { header: "M4", key: "m4", width: 6 },
+        { header: "M5", key: "m5", width: 6 },
+        { header: "H", key: "H", width: 6 },
+        { header: "I", key: "I", width: 6 },
+        { header: "S", key: "S", width: 6 },
+        { header: "A", key: "A", width: 6 },
+        { header: "%", key: "pct", width: 8 },
+        { header: "Status", key: "status", width: 14 },
+      ];
+      list.forEach((r) => ws.addRow({
+        nis: r.nis || "",
+        nama: r.nama,
+        jk: r.jk || "",
+        m1: r.m[0], m2: r.m[1], m3: r.m[2], m4: r.m[3], m5: r.m[4],
+        H: r.H, I: r.I, S: r.S, A: r.A,
+        pct: Number(r.pct.toFixed(1)),
+        status: r.status.label,
+      }));
+      ws.getRow(1).font = { bold: true };
+
+      const d = new Date();
+      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      wb.xlsx.writeBuffer()
+        .then((buf) => {
+          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `rekap_siswa_${stamp}.xlsx`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        })
+        .catch(() => alert("Gagal mengexport."));
+    }
+
+    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (kelasSel) kelasSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (angkatanSel) angkatanSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (filterReset) {
+      filterReset.addEventListener("click", () => {
+        if (monthSel) monthSel.value = "";
+        if (yearSel) yearSel.value = "";
+        if (kelasSel) kelasSel.value = "";
+        if (angkatanSel) angkatanSel.value = "";
+        pager.reset();
+        renderRows();
+      });
+    }
+    if (exportBtn) exportBtn.addEventListener("click", exportExcel);
+    // Ikut menyegarkan saat data kehadiran berubah dari halaman lain
+    document.addEventListener("jurnal:reload", loadData);
+    document.addEventListener("daftarhadir:reload", loadData);
+
+    loadData();
+  }
 
   function initSiswa() {
     const modal = document.getElementById("siswaModal");
@@ -131,7 +804,7 @@
     let editingId = null;
     let siswaRows = [];
 
-    const PAGE_SIZE = 30;
+    const PAGE_SIZE = 50;
     let currentPage = 1;
 
     // ---------- Pencarian / filter siswa ----------
@@ -351,10 +1024,18 @@
         return;
       }
 
-      let totalPages = Math.ceil(total / PAGE_SIZE);
-      if (currentPage > totalPages) currentPage = totalPages;
-      const start = (currentPage - 1) * PAGE_SIZE;
-      const pageRows = rows.slice(start, start + PAGE_SIZE);
+      // Saat mencari: tampilkan semua hasil tanpa paging.
+      let totalPages = 0;
+      let pageRows;
+      if (searchTerm) {
+        pageRows = rows;
+        if (pagination) pagination.innerHTML = "";
+      } else {
+        totalPages = Math.ceil(total / PAGE_SIZE);
+        if (currentPage > totalPages) currentPage = totalPages;
+        const start = (currentPage - 1) * PAGE_SIZE;
+        pageRows = rows.slice(start, start + PAGE_SIZE);
+      }
 
       tbody.innerHTML = pageRows
         .map(
@@ -677,7 +1358,11 @@
     const viewerImg = document.getElementById("fotoViewerImg");
     const viewerEdit = document.getElementById("fotoViewerEdit");
     const viewerDelete = document.getElementById("fotoViewerDelete");
+    const pager = createPager("fotoPagination", renderFotos);
     const kelasSelect = document.getElementById("f_kelas");
+    const angkatanSelect = document.getElementById("f_angkatan");
+    const mapelSelect = document.getElementById("f_mapel");
+    const materiSelect = document.getElementById("f_materi");
 
     if (!modal || !openBtn || !grid) return;
 
@@ -727,12 +1412,13 @@
       if (years.includes(cur)) yearSel.value = cur;
     }
     function applyFilter() { renderFotos(); }
-    if (monthSel) monthSel.addEventListener("change", applyFilter);
-    if (yearSel) yearSel.addEventListener("change", applyFilter);
+    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
+    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
     if (filterReset) {
       filterReset.addEventListener("click", function () {
         if (monthSel) monthSel.value = "";
         if (yearSel) yearSel.value = "";
+        pager.reset();
         applyFilter();
       });
     }
@@ -792,22 +1478,26 @@
         { width: 16 },  // Foto
         { width: 14 },  // Tanggal
         { width: 12 },  // Kelas
+        { width: 14 },  // Tahun Angkatan
         { width: 28 },  // Mata Pelajaran
+        { width: 24 },  // Materi
         { width: 32 },  // Kegiatan
         { width: 40 },  // Keterangan
       ];
 
       // Header
-      ws.addRow(["No", "Foto", "Tanggal", "Kelas", "Mata Pelajaran", "Kegiatan", "Keterangan"]);
+      ws.addRow(["No", "Foto", "Tanggal", "Kelas", "Tahun Angkatan", "Mata Pelajaran", "Materi", "Kegiatan", "Keterangan"]);
 
       // Data (kolom "Foto" dibiarkan kosong, diisi lewat ws.addImage)
-      rows.forEach((r) => {
+      rows.forEach((r, i) => {
         ws.addRow([
-          "",
+          i + 1,
           "",
           formatTanggal(r.tanggal),
           r.kelas || "",
+          r.angkatan || "",
           r.mapel || "",
+          r.materi || "",
           r.kegiatan || "",
           r.keterangan || "",
         ]);
@@ -905,6 +1595,27 @@
       } catch { /* abaikan */ }
     }
 
+    // Isi dropdown Tahun Angkatan dari master data siswa (opsional difilter kelas)
+    async function loadAngkatan(kelas, selected) {
+      if (!angkatanSelect) return;
+      try {
+        const res = await fetch("/api/siswa");
+        if (res.status === 401) return;
+        const data = await res.json();
+        const list = (data && data.data) || [];
+        const years = [...new Set(
+          list
+            .filter((s) => !kelas || String(s.kelas) === String(kelas))
+            .map((s) => String(s.tahun || "").trim())
+            .filter(Boolean)
+        )].sort((a, b) => b.localeCompare(a, "id", { numeric: true }));
+        const cur = selected !== undefined ? selected : angkatanSelect.value;
+        angkatanSelect.innerHTML = '<option value="">— Pilih Angkatan —</option>' +
+          years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+        if (cur && years.includes(cur)) angkatanSelect.value = cur;
+      } catch { /* abaikan */ }
+    }
+
     // Kompres foto di sisi klien agar payload kecil (maks 1280px, JPEG 0.8)
     function compressImage(file) {
       return new Promise((resolve, reject) => {
@@ -961,9 +1672,15 @@
       resetForm();
       if (fileInput) fileInput.value = "";
       submitBtn.textContent = "Simpan";
-      loadKelas();
+      loadKelas().then(() => loadAngkatan(""));
+      loadMapelMaster().then(() => {
+        fillMapelSelect(mapelSelect);
+        fillMateriSelect(materiSelect, "");
+      });
       openModal("Tambah Foto");
     });
+    if (mapelSelect) mapelSelect.addEventListener("change", () => fillMateriSelect(materiSelect, mapelSelect.value));
+    if (kelasSelect) kelasSelect.addEventListener("change", () => loadAngkatan(kelasSelect.value));
 
     // Simpan (tambah / edit)
     form.addEventListener("submit", async function (e) {
@@ -971,12 +1688,18 @@
       clearFormError();
       const tanggal = form.tanggal.value.trim();
       const kelas = form.kelas.value;
+      const angkatan = form.angkatan.value;
       const mapel = form.mapel.value.trim();
+      const materi = form.materi.value.trim();
       const kegiatan = form.kegiatan.value.trim();
       const keterangan = form.keterangan.value.trim();
 
       let ok = true;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) { setErr("tanggal", "Tanggal wajib diisi."); ok = false; }
+      if (!kelas) { setErr("kelas", "Kelas wajib dipilih."); ok = false; }
+      if (!angkatan) { setErr("angkatan", "Tahun Angkatan wajib dipilih."); ok = false; }
+      if (!mapel) { setErr("mapel", "Mata Pelajaran wajib dipilih."); ok = false; }
+      if (!materi) { setErr("materi", "Materi wajib dipilih."); ok = false; }
       if (!kegiatan) { setErr("kegiatan", "Kegiatan wajib diisi."); ok = false; }
       if (!editingId && !currentImageData) { setErr("foto", "Pilih file foto."); ok = false; }
       if (!ok) return;
@@ -986,7 +1709,7 @@
       try {
         const url = editingId ? `/api/foto/${editingId}` : "/api/foto";
         const method = editingId ? "PUT" : "POST";
-        const payload = { tanggal, kelas, mapel, kegiatan, keterangan };
+        const payload = { tanggal, kelas, angkatan, mapel, materi, kegiatan, keterangan };
         if (!editingId) payload.image = currentImageData;
         const res = await fetch(url, {
           method,
@@ -1049,13 +1772,16 @@
       const rows = getFilteredFotos();
       if (!fotoRows.length) {
         grid.innerHTML = '<p class="foto-empty">Belum ada foto KBM. Klik "+ Tambah Foto" untuk menambah.</p>';
+        pager.render(0);
         return;
       }
       if (!rows.length) {
         grid.innerHTML = '<p class="foto-empty">Tidak ada foto pada bulan/tahun terpilih.</p>';
+        pager.render(0);
         return;
       }
-      grid.innerHTML = rows.map((r) => `
+      const view = pager.view(rows, !!((monthSel && monthSel.value) || (yearSel && yearSel.value)));
+      grid.innerHTML = view.rows.map((r) => `
         <div class="foto-card" data-id="${r.id}">
           <img class="foto-thumb" src="${fotoUrl(r)}" alt="${escapeHtml(r.kegiatan || "Foto KBM")}" loading="lazy" />
           <div class="foto-caption">
@@ -1077,7 +1803,9 @@
       viewerImg.src = fotoUrl(row);
       document.getElementById("vi_tanggal").textContent = formatTanggal(row.tanggal);
       document.getElementById("vi_kelas").textContent = row.kelas || "-";
+      document.getElementById("vi_angkatan").textContent = row.angkatan || "-";
       document.getElementById("vi_mapel").textContent = row.mapel || "-";
+      document.getElementById("vi_materi").textContent = row.materi || "-";
       document.getElementById("vi_kegiatan").textContent = row.kegiatan || "-";
       document.getElementById("vi_keterangan").textContent = row.keterangan || "-";
       viewer.classList.add("show");
@@ -1100,11 +1828,15 @@
       resetForm();
       if (fileInput) fileInput.value = "";
       form.tanggal.value = row.tanggal || "";
-      form.mapel.value = row.mapel || "";
       form.kegiatan.value = row.kegiatan || "";
       form.keterangan.value = row.keterangan || "";
       submitBtn.textContent = "Simpan Perubahan";
       loadKelas().then(() => { if (row.kelas) form.kelas.value = row.kelas; });
+      loadAngkatan(row.kelas || "", row.angkatan || "");
+      loadMapelMaster().then(() => {
+        fillMapelSelect(mapelSelect, row.mapel || "");
+        fillMateriSelect(materiSelect, row.mapel || "", row.materi || "");
+      });
       openModal("Edit Foto");
     });
 
@@ -1133,6 +1865,7 @@
     const filterReset = document.getElementById("penFilterReset");
     const exportBtn = document.getElementById("btnExportPenanganan");
     const modalTitle = document.getElementById("penangananModalTitle");
+    const pager = createPager("penangananPagination", renderRows);
 
     let rows = [];
     let editingId = null;      // null = tambah baru; angka = edit
@@ -1255,17 +1988,20 @@
     function renderRows() {
       if (!rows.length) {
         tbody.innerHTML = '<tr><td colspan="12" class="empty-row">Belum ada data penanganan. Klik "+ Tambah".</td></tr>';
+        pager.render(0);
         return;
       }
       const list = getFiltered();
       if (!list.length) {
         tbody.innerHTML = '<tr><td colspan="12" class="empty-row">Tidak ada data sesuai filter.</td></tr>';
+        pager.render(0);
         return;
       }
-      tbody.innerHTML = list
+      const view = pager.view(list, !!((statusFilter && statusFilter.value) || (searchInput && searchInput.value)));
+      tbody.innerHTML = view.rows
         .map((r, i) => {
           return `<tr>
-            <td>${i + 1}</td>
+            <td>${view.offset + i + 1}</td>
             <td>${formatTanggal(r.tanggal)}</td>
             <td>${escapeHtml(r.nama)}</td>
             <td>${escapeHtml(r.kelas)}</td>
@@ -1605,12 +2341,13 @@
       });
     }
     form.addEventListener("submit", submitHandler);
-    if (statusFilter) statusFilter.addEventListener("change", renderRows);
-    if (searchInput) searchInput.addEventListener("input", renderRows);
+    if (statusFilter) statusFilter.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (searchInput) searchInput.addEventListener("input", () => { pager.reset(); renderRows(); });
     if (filterReset) {
       filterReset.addEventListener("click", () => {
         if (statusFilter) statusFilter.value = "";
         if (searchInput) searchInput.value = "";
+        pager.reset();
         renderRows();
       });
     }
@@ -1635,6 +2372,7 @@
     const viewerEdit = document.getElementById("budayaViewerEdit");
     const viewerDelete = document.getElementById("budayaViewerDelete");
     const kelasSelect = document.getElementById("bp_kelas");
+    const angkatanSelect = document.getElementById("bp_angkatan");
     const fileInput = document.getElementById("bp_foto");
     const preview = document.getElementById("bp_fotoPreview");
     const monthSel = document.getElementById("bpMonth");
@@ -1642,6 +2380,7 @@
     const filterReset = document.getElementById("bpFilterReset");
     const exportBtn = document.getElementById("btnExportBudaya");
     const modalTitle = document.getElementById("budayaModalTitle");
+    const pager = createPager("budayaPagination", renderRows);
 
     let rows = [];
     let editingId = null;
@@ -1762,14 +2501,17 @@
       if (!grid) return;
       if (!rows.length) {
         grid.innerHTML = '<p class="foto-empty">Belum ada data Budaya Positif. Klik "+ Tambah" untuk menambah.</p>';
+        pager.render(0);
         return;
       }
       const list = getFiltered();
       if (!list.length) {
         grid.innerHTML = '<p class="foto-empty">Tidak ada data sesuai pencarian.</p>';
+        pager.render(0);
         return;
       }
-      grid.innerHTML = list.map((r) => {
+      const view = pager.view(list, !!((monthSel && monthSel.value) || (yearSel && yearSel.value)));
+      grid.innerHTML = view.rows.map((r) => {
         const thumb = r.file
           ? `<img class="foto-thumb" src="${fotoUrl(r.file)}" alt="${escapeHtml(r.kegiatan || "Budaya Positif")}" loading="lazy" />`
           : `<div class="foto-thumb bp-noimg">Tanpa foto</div>`;
@@ -1801,6 +2543,7 @@
       }
       document.getElementById("bvi_tanggal").textContent = formatTanggal(row.tanggal);
       document.getElementById("bvi_kelas").textContent = row.kelas || "-";
+      document.getElementById("bvi_angkatan").textContent = row.angkatan || "-";
       document.getElementById("bvi_kegiatan").textContent = row.kegiatan || "-";
       document.getElementById("bvi_keterangan").textContent = row.keterangan || "-";
       viewer.classList.add("show");
@@ -1823,6 +2566,27 @@
           if (list.includes(cur)) kelasSelect.value = cur;
         })
         .catch(() => {});
+    }
+
+    // Isi dropdown Tahun Angkatan dari master data siswa (opsional difilter kelas)
+    async function loadAngkatan(kelas, selected) {
+      if (!angkatanSelect) return;
+      try {
+        const res = await fetch("/api/siswa");
+        if (res.status === 401) return;
+        const data = await res.json();
+        const list = (data && data.data) || [];
+        const years = [...new Set(
+          list
+            .filter((s) => !kelas || String(s.kelas) === String(kelas))
+            .map((s) => String(s.tahun || "").trim())
+            .filter(Boolean)
+        )].sort((a, b) => b.localeCompare(a, "id", { numeric: true }));
+        const cur = selected !== undefined ? selected : angkatanSelect.value;
+        angkatanSelect.innerHTML = '<option value="">— Pilih Angkatan —</option>' +
+          years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+        if (cur && years.includes(cur)) angkatanSelect.value = cur;
+      } catch { /* abaikan */ }
     }
 
     function loadRows() {
@@ -1867,7 +2631,10 @@
       if (preview) { preview.style.display = "none"; preview.removeAttribute("src"); }
       submitBtn.textContent = "Simpan Perubahan";
       if (modalTitle) modalTitle.textContent = "Edit Budaya Positif";
-      loadKelas().then(() => { kelasSelect.value = row.kelas || ""; });
+      loadKelas().then(() => {
+        kelasSelect.value = row.kelas || "";
+        return loadAngkatan(row.kelas || "", row.angkatan || "");
+      });
       openModal();
     }
 
@@ -1876,18 +2643,20 @@
       clearFormError();
       const tanggal = form.tanggal.value.trim();
       const kelas = form.kelas.value;
+      const angkatan = form.angkatan.value;
       const kegiatan = form.kegiatan.value.trim();
       const keterangan = form.keterangan.value.trim();
 
       let ok = true;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) { setErr("tanggal", "Tanggal wajib diisi."); ok = false; }
       if (!kelas) { setErr("kelas", "Kelas wajib dipilih."); ok = false; }
+      if (!angkatan) { setErr("angkatan", "Tahun Angkatan wajib dipilih."); ok = false; }
       if (!kegiatan) { setErr("kegiatan", "Kegiatan wajib diisi."); ok = false; }
       // Foto wajib: butuh foto baru, atau (saat edit) masih ada foto lama
       if (!currentImageData && !currentFile) { setErr("foto", "Foto wajib diunggah."); ok = false; }
       if (!ok) return;
 
-      const payload = { tanggal, kelas, kegiatan, keterangan };
+      const payload = { tanggal, kelas, angkatan, kegiatan, keterangan };
       if (currentImageData) payload.image = currentImageData;
 
       submitBtn.disabled = true;
@@ -1936,11 +2705,11 @@
         list.map((r) => (r.file ? toDataUrl(fotoUrl(r.file)).catch(() => "") : Promise.resolve("")))
       );
 
-      const header = ["No", "Tanggal", "Kelas", "Kegiatan", "Keterangan", "Foto"];
+      const header = ["No", "Tanggal", "Kelas", "Tahun Angkatan", "Kegiatan", "Keterangan", "Foto"];
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("Budaya Positif");
       ws.columns = [
-        { width: 5 }, { width: 14 }, { width: 14 }, { width: 30 }, { width: 40 }, { width: 16 },
+        { width: 5 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 30 }, { width: 40 }, { width: 16 },
       ];
       ws.addRow(header);
       list.forEach((r, i) => {
@@ -1948,6 +2717,7 @@
           i + 1,
           formatTanggal(r.tanggal),
           r.kelas || "",
+          r.angkatan || "",
           r.kegiatan || "",
           r.keterangan || "",
           "", // kolom Foto diisi gambar lewat addImage
@@ -1957,12 +2727,12 @@
       ws.getRow(1).height = 20;
       for (let i = 2; i <= list.length + 1; i++) ws.getRow(i).height = 90;
 
-      // Foto di kolom F (indeks 5)
+      // Foto di kolom G (indeks 6)
       imgs.forEach((b64, i) => {
         if (!b64) return;
         try {
           const id = wb.addImage({ base64: b64, extension: imageExtFromDataUrl(b64) });
-          ws.addImage(id, { tl: { col: 5, row: i + 1 }, ext: { width: 160, height: 120 } });
+          ws.addImage(id, { tl: { col: 6, row: i + 1 }, ext: { width: 160, height: 120 } });
         } catch (err) {
           console.error("Gagal menyisipkan foto baris ke-" + (i + 1), err);
         }
@@ -1988,8 +2758,13 @@
 
     // ---------- Listener ----------
     if (openBtn) {
-      openBtn.addEventListener("click", () => { resetForm(); loadKelas(); openModal(); });
+      openBtn.addEventListener("click", () => {
+        resetForm();
+        loadKelas().then(() => loadAngkatan(""));
+        openModal();
+      });
     }
+    if (kelasSelect) kelasSelect.addEventListener("change", () => loadAngkatan(kelasSelect.value));
     if (closeBtn) closeBtn.addEventListener("click", closeModal);
     if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
     modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
@@ -2049,6 +2824,9 @@
     const submitBtn = document.getElementById("nilaiSubmit");
     const tbody = document.getElementById("nilaiBody");
     const kelasSelect = document.getElementById("n_kelas");
+    const angkatanSelect = document.getElementById("n_angkatan");
+    const mapelSelect = document.getElementById("n_mapel");
+    const materiSelect = document.getElementById("n_materi");
     const siswaListEl = document.getElementById("nilaiSiswaList");
     const terisiEl = document.getElementById("nilaiTerisi");
     const rataEl = document.getElementById("nilaiRata");
@@ -2059,6 +2837,7 @@
     const modalTitle = document.getElementById("nilaiModalTitle");
     const viewer = document.getElementById("nilaiViewer");
     const viewerClose = document.getElementById("nilaiViewerClose");
+    const pager = createPager("nilaiPagination", renderRows);
 
     let rows = [];
     let editingId = null;
@@ -2116,19 +2895,23 @@
 
     function renderRows() {
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Belum ada data nilai. Klik "+ Tambah".</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-row">Belum ada data nilai. Klik "+ Tambah".</td></tr>';
+        pager.render(0);
         return;
       }
       const list = getFiltered();
       if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Tidak ada data sesuai pencarian.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-row">Tidak ada data sesuai pencarian.</td></tr>';
+        pager.render(0);
         return;
       }
-      tbody.innerHTML = list.map((r, i) => `<tr>
-        <td>${i + 1}</td>
+      const view = pager.view(list, !!((monthSel && monthSel.value) || (yearSel && yearSel.value)));
+      tbody.innerHTML = view.rows.map((r, i) => `<tr>
+        <td>${view.offset + i + 1}</td>
         <td>${formatTanggal(r.tanggal)}</td>
         <td>${escapeHtml(r.kelas)}</td>
         <td>${escapeHtml(r.mapel)}</td>
+        <td>${escapeHtml(r.materi || "-")}</td>
         <td>${escapeHtml(r.jenis)}</td>
         <td>${r.terisi}</td>
         <td>${Number(r.rata_rata).toFixed(2)}</td>
@@ -2161,11 +2944,24 @@
 
     // Muat siswa pada kelas terpilih, lalu tampilkan input nilai.
     // savedDetail: detail tersimpan (saat edit) untuk mengisi nilai otomatis.
-    function loadSiswaKelas(kelas, savedDetail) {
+    // Isi pilihan Tahun Angkatan dari data siswa pada kelas terpilih
+    function populateAngkatan(list) {
+      if (!angkatanSelect) return;
+      const cur = angkatanSelect.value;
+      const years = [...new Set(
+        list.map((s) => String(s.tahun || "").trim()).filter(Boolean)
+      )].sort((a, b) => b.localeCompare(a, "id", { numeric: true }));
+      angkatanSelect.innerHTML = '<option value="">Semua Angkatan</option>' +
+        years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+      if (years.includes(cur)) angkatanSelect.value = cur;
+    }
+
+    function loadSiswaKelas(kelas, savedDetail, keepMissing = true) {
       if (!siswaListEl) return Promise.resolve();
       if (!kelas) {
         detailRows = [];
         siswaListEl.innerHTML = '<p class="nilai-siswa-empty">Pilih kelas untuk menampilkan daftar siswa.</p>';
+        populateAngkatan([]);
         recomputeSummary();
         return Promise.resolve();
       }
@@ -2181,15 +2977,29 @@
         .then((r) => r.json())
         .then((d) => {
           const all = (d && d.data) || [];
-          const inKelas = all.filter((s) => String(s.kelas) === String(kelas));
+          const inKelasAll = all.filter((s) => String(s.kelas) === String(kelas));
+          populateAngkatan(inKelasAll);
+          // Saat edit: pilih otomatis angkatan milik siswa yang tersimpan
+          if (angkatanSelect && !angkatanSelect.value && keepMissing && saved.length) {
+            const first = inKelasAll.find((s) => saved.some((x) =>
+              (x.siswa_id && Number(x.siswa_id) === Number(s.id)) ||
+              (x.nama && String(x.nama) === String(s.nama))));
+            if (first && first.tahun) angkatanSelect.value = String(first.tahun);
+          }
+          const angkatan = angkatanSelect ? angkatanSelect.value : "";
+          const inKelas = angkatan
+            ? inKelasAll.filter((s) => String(s.tahun) === String(angkatan))
+            : inKelasAll;
           detailRows = inKelas.map((s) => ({ siswa_id: s.id, nama: s.nama, skor: scoreOf(s) }));
           // Pertahankan nilai lama untuk siswa yang sudah tidak ada di kelas
-          const known = new Set(detailRows.map((d) => String(d.nama)));
-          saved.forEach((d) => {
-            if (!known.has(String(d.nama))) {
-              detailRows.push({ siswa_id: d.siswa_id || null, nama: d.nama || "(siswa lama)", skor: d.skor ?? null });
-            }
-          });
+          if (keepMissing) {
+            const known = new Set(detailRows.map((d) => String(d.nama)));
+            saved.forEach((d) => {
+              if (!known.has(String(d.nama))) {
+                detailRows.push({ siswa_id: d.siswa_id || null, nama: d.nama || "(siswa lama)", skor: d.skor ?? null });
+              }
+            });
+          }
           renderSiswaList();
         })
         .catch(() => {
@@ -2242,7 +3052,7 @@
         .then((r) => r.json())
         .then((d) => { rows = (d && d.data) || []; populateYears(); renderRows(); })
         .catch(() => {
-          tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Gagal memuat data.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="9" class="empty-row">Gagal memuat data.</td></tr>';
         });
     }
 
@@ -2274,12 +3084,16 @@
       form.reset();
       clearFormError();
       form.tanggal.value = row.tanggal || "";
-      form.mapel.value = row.mapel || "";
       form.jenis.value = row.jenis || "Tugas";
       let savedDetail = [];
       try { savedDetail = row.detail ? JSON.parse(row.detail) : []; } catch { savedDetail = []; }
       loadKelas().then(() => {
         kelasSelect.value = row.kelas || "";
+        return loadMapelMaster();
+      }).then(() => {
+        fillMapelSelect(mapelSelect, row.mapel || "");
+        fillMateriSelect(materiSelect, row.mapel || "", row.materi || "");
+        if (angkatanSelect) angkatanSelect.value = "";
         return loadSiswaKelas(row.kelas || "", savedDetail);
       });
       submitBtn.textContent = "Simpan Perubahan";
@@ -2294,6 +3108,7 @@
       document.getElementById("nvi_tanggal").textContent = formatTanggal(row.tanggal);
       document.getElementById("nvi_kelas").textContent = row.kelas || "-";
       document.getElementById("nvi_mapel").textContent = row.mapel || "-";
+      document.getElementById("nvi_materi").textContent = row.materi || "-";
       document.getElementById("nvi_jenis").textContent = row.jenis || "-";
       document.getElementById("nvi_terisi").textContent = String(row.terisi ?? 0);
       document.getElementById("nvi_rata").textContent = Number(row.rata_rata || 0).toFixed(2);
@@ -2331,7 +3146,8 @@
         { header: "No", key: "no", width: 5 },
         { header: "Tanggal", key: "tanggal", width: 14 },
         { header: "Kelas", key: "kelas", width: 16 },
-        { header: "Mapel", key: "mapel", width: 22 },
+        { header: "Mata Pelajaran", key: "mapel", width: 22 },
+        { header: "Materi", key: "materi", width: 24 },
         { header: "Jenis", key: "jenis", width: 16 },
         { header: "Terisi", key: "terisi", width: 10 },
         { header: "Rata-rata", key: "rata", width: 12 },
@@ -2342,6 +3158,7 @@
           tanggal: formatTanggal(r.tanggal),
           kelas: r.kelas || "",
           mapel: r.mapel || "",
+          materi: r.materi || "",
           jenis: r.jenis || "",
           terisi: r.terisi ?? 0,
           rata: Number(r.rata_rata || 0).toFixed(2),
@@ -2371,17 +3188,21 @@
       clearFormError();
       const tanggal = form.tanggal.value.trim();
       const kelas = form.kelas.value;
+      const angkatan = form.angkatan.value;
       const mapel = form.mapel.value.trim();
+      const materi = form.materi.value;
       const jenis = form.jenis.value;
 
       let ok = true;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) { setErr("tanggal", "Tanggal wajib diisi."); ok = false; }
       if (!kelas) { setErr("kelas", "Kelas wajib dipilih."); ok = false; }
-      if (!mapel) { setErr("mapel", "Mapel wajib diisi."); ok = false; }
+      if (!angkatan) { setErr("angkatan", "Tahun Angkatan wajib dipilih."); ok = false; }
+      if (!mapel) { setErr("mapel", "Mata Pelajaran wajib dipilih."); ok = false; }
+      if (!materi) { setErr("materi", "Materi wajib dipilih."); ok = false; }
       if (!ok) return;
 
       const detail = detailRows.map((d) => ({ siswa_id: d.siswa_id, nama: d.nama, skor: d.skor }));
-      const payload = { tanggal, kelas, mapel, jenis, detail };
+      const payload = { tanggal, kelas, mapel, materi: form.materi.value, jenis, detail };
       submitBtn.disabled = true;
       submitBtn.textContent = "Menyimpan...";
       try {
@@ -2419,19 +3240,30 @@
     }
 
     // ---------- Listener ----------
-    if (openBtn) openBtn.addEventListener("click", () => { resetForm(); loadKelas(); openModal(); });
+    if (openBtn) openBtn.addEventListener("click", () => {
+      resetForm();
+      loadKelas();
+      loadMapelMaster().then(() => {
+        fillMapelSelect(mapelSelect);
+        fillMateriSelect(materiSelect, "");
+      });
+      openModal();
+    });
     if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
     if (kelasSelect) kelasSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value, null));
+    if (angkatanSelect) angkatanSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value, detailRows, false));
+    if (mapelSelect) mapelSelect.addEventListener("change", () => fillMateriSelect(materiSelect, mapelSelect.value));
     if (viewerClose) viewerClose.addEventListener("click", closeViewer);
     if (viewer) viewer.addEventListener("click", (e) => { if (e.target === viewer) closeViewer(); });
     form.addEventListener("submit", submitHandler);
-    if (monthSel) monthSel.addEventListener("change", renderRows);
-    if (yearSel) yearSel.addEventListener("change", renderRows);
+    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
     if (exportBtn) exportBtn.addEventListener("click", exportNilai);
     if (filterReset) {
       filterReset.addEventListener("click", () => {
         if (monthSel) monthSel.value = "";
         if (yearSel) yearSel.value = "";
+        pager.reset();
         renderRows();
       });
     }
@@ -2439,9 +3271,519 @@
     loadRows();
   }
 
+  // ---------- Daftar Hadir ----------
+  // Form input kehadiran per siswa (H/S/I/A). Saat disimpan, data dikirim ke
+  // POST /api/jurnal sehingga otomatis muncul di halaman Jurnal dan bisa diedit di sana.
+  function initDaftarHadir() {
+    const formWrap = document.getElementById("daftarHadirFormWrap");
+    const openBtn = document.getElementById("btnAddDaftarHadir");
+    const cancelBtn = document.getElementById("daftarHadirCancel");
+    const form = document.getElementById("daftarHadirForm");
+    const formError = document.getElementById("daftarHadirFormError");
+    const submitBtn = document.getElementById("daftarHadirSubmit");
+    const kelasSelect = document.getElementById("dh_kelas");
+    const angkatanSelect = document.getElementById("dh_angkatan");
+    const mapelSelect = document.getElementById("dh_mapel");
+    const materiSelect = document.getElementById("dh_materi");
+    const siswaListEl = document.getElementById("daftarHadirSiswaList");
+    const hadirEl = document.getElementById("dhHadir");
+    const sakitEl = document.getElementById("dhSakit");
+    const izinEl = document.getElementById("dhIzin");
+    const alpaEl = document.getElementById("dhAlpa");
+    const formTitle = document.getElementById("daftarHadirFormTitle");
+    const tbody = document.getElementById("daftarHadirBody");
+    const viewer = document.getElementById("daftarHadirViewer");
+    const viewerClose = document.getElementById("daftarHadirViewerClose");
+    const monthSel = document.getElementById("dhMonth");
+    const yearSel = document.getElementById("dhYear");
+    const filterReset = document.getElementById("dhFilterReset");
+    const exportBtn = document.getElementById("btnExportDaftarHadir");
+    const pager = createPager("daftarHadirPagination", renderRows);
+
+    if (!form || !openBtn || !formWrap) return;
+
+    const STATUS = [
+      { code: "H", title: "Hadir" },
+      { code: "S", title: "Sakit" },
+      { code: "I", title: "Izin" },
+      { code: "A", title: "Alpha" },
+    ];
+    let detailRows = []; // [{ siswa_id, nama, status }]
+    let rows = [];       // entri jurnal yang berasal dari daftar hadir (punya detail)
+    let editingId = null;
+
+    const STATUS_LABEL = { H: "Hadir", S: "Sakit", I: "Izin", A: "Alpha" };
+    const STATUS_CHIP = { H: "chip-done", S: "chip-monitor", I: "chip-bk", A: "chip-eskalasi" };
+    const jamRange = (r) => [r.jam_mulai, r.jam_selesai].filter(Boolean).join(" - ") || "-";
+
+    // Persentase kehadiran: Hadir / (Hadir + Sakit + Izin + Alpha) × 100
+    function percentOf(r) {
+      const hadir = Number(r.hadir || 0);
+      const total = hadir + Number(r.sakit || 0) + Number(r.izin || 0) + Number(r.alpa || 0);
+      return total ? (hadir / total) * 100 : 0;
+    }
+
+    function setErr(name, msg) {
+      const el = document.getElementById("err_dh_" + name);
+      if (el) el.textContent = msg;
+      const field = el ? el.closest(".field") : null;
+      if (field) field.classList.toggle("invalid", !!msg);
+    }
+    function clearErrors() {
+      form.querySelectorAll(".field.invalid").forEach((f) => f.classList.remove("invalid"));
+      form.querySelectorAll(".error").forEach((el) => (el.textContent = ""));
+      if (formError) { formError.textContent = ""; formError.classList.remove("show"); }
+    }
+    function showFormError(msg) {
+      if (formError) { formError.textContent = msg; formError.classList.add("show"); }
+    }
+
+    function loadKelas() {
+      return fetch("/api/kelas")
+        .then((r) => r.json())
+        .then((d) => {
+          const list = (d && d.data) || [];
+          const cur = kelasSelect.value;
+          kelasSelect.innerHTML = '<option value="">— Pilih Kelas —</option>' +
+            list.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join("");
+          if (list.includes(cur)) kelasSelect.value = cur;
+        })
+        .catch(() => {});
+    }
+
+    // Isi pilihan Tahun Angkatan dari data siswa pada kelas terpilih
+    function populateAngkatan(list) {
+      if (!angkatanSelect) return;
+      const cur = angkatanSelect.value;
+      const years = [...new Set(
+        list.map((s) => String(s.tahun || "").trim()).filter(Boolean)
+      )].sort((a, b) => b.localeCompare(a, "id", { numeric: true }));
+      angkatanSelect.innerHTML = '<option value="">Semua Angkatan</option>' +
+        years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+      if (years.includes(cur)) angkatanSelect.value = cur;
+    }
+
+    function loadSiswaKelas(kelas, savedDetail, keepMissing = true) {
+      if (!siswaListEl) return Promise.resolve();
+      if (!kelas) {
+        detailRows = [];
+        siswaListEl.innerHTML = '<p class="nilai-siswa-empty">Pilih kelas untuk menampilkan daftar siswa.</p>';
+        populateAngkatan([]);
+        recomputeSummary();
+        return Promise.resolve();
+      }
+      const saved = Array.isArray(savedDetail) ? savedDetail : [];
+      const statusOf = (s) => {
+        const hit = saved.find(
+          (d) => (d.siswa_id && s.id && Number(d.siswa_id) === Number(s.id)) ||
+                 (d.nama && String(d.nama) === String(s.nama))
+        );
+        return hit && ["H", "S", "I", "A"].includes(String(hit.status)) ? hit.status : "H";
+      };
+      return fetch("/api/siswa")
+        .then((r) => r.json())
+        .then((d) => {
+          const all = (d && d.data) || [];
+          const inKelasAll = all.filter((s) => String(s.kelas) === String(kelas));
+          populateAngkatan(inKelasAll);
+          // Saat edit: pilih otomatis angkatan milik siswa yang tersimpan
+          if (angkatanSelect && !angkatanSelect.value && keepMissing && saved.length) {
+            const first = inKelasAll.find((s) => saved.some((d) =>
+              (d.siswa_id && Number(d.siswa_id) === Number(s.id)) ||
+              (d.nama && String(d.nama) === String(s.nama))));
+            if (first && first.tahun) angkatanSelect.value = String(first.tahun);
+          }
+          const angkatan = angkatanSelect ? angkatanSelect.value : "";
+          const inKelas = angkatan
+            ? inKelasAll.filter((s) => String(s.tahun) === String(angkatan))
+            : inKelasAll;
+          detailRows = inKelas.map((s) => ({ siswa_id: s.id, nama: s.nama, status: statusOf(s) }));
+          // Pertahankan siswa lama yang sudah tidak ada di master data
+          if (keepMissing) {
+            const known = new Set(detailRows.map((x) => String(x.nama)));
+            saved.forEach((x) => {
+              if (x.nama && !known.has(String(x.nama))) {
+                detailRows.push({
+                  siswa_id: x.siswa_id || null,
+                  nama: x.nama,
+                  status: ["H", "S", "I", "A"].includes(String(x.status)) ? x.status : "H",
+                });
+              }
+            });
+          }
+          renderSiswaList();
+        })
+        .catch(() => {
+          siswaListEl.innerHTML = '<p class="nilai-siswa-empty">Gagal memuat daftar siswa.</p>';
+        });
+    }
+
+    function renderSiswaList() {
+      if (!siswaListEl) return;
+      if (!detailRows.length) {
+        siswaListEl.innerHTML = '<p class="nilai-siswa-empty">Tidak ada siswa pada kelas ini.</p>';
+        recomputeSummary();
+        return;
+      }
+      siswaListEl.innerHTML = detailRows
+        .map((d, i) => `<div class="nilai-siswa-row">
+          <span class="nilai-siswa-nama">${escapeHtml(d.nama)}</span>
+          <span class="absen-group" data-idx="${i}">
+            ${STATUS.map((s) => `<button type="button" class="absen-btn${d.status === s.code ? " active" : ""}" data-status="${s.code}" title="${s.title}" aria-label="${s.title}">${s.code}</button>`).join("")}
+          </span>
+        </div>`)
+        .join("");
+      siswaListEl.querySelectorAll(".absen-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const group = btn.closest(".absen-group");
+          const idx = Number(group.dataset.idx);
+          detailRows[idx].status = btn.dataset.status;
+          group.querySelectorAll(".absen-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          recomputeSummary();
+        });
+      });
+      recomputeSummary();
+    }
+
+    function recomputeSummary() {
+      const count = (code) => detailRows.filter((d) => d.status === code).length;
+      if (hadirEl) hadirEl.textContent = String(count("H"));
+      if (sakitEl) sakitEl.textContent = String(count("S"));
+      if (izinEl) izinEl.textContent = String(count("I"));
+      if (alpaEl) alpaEl.textContent = String(count("A"));
+    }
+
+    function openForm() {
+      formWrap.classList.add("show");
+      formWrap.setAttribute("aria-hidden", "false");
+      if (formWrap.scrollIntoView) formWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    function closeForm() {
+      formWrap.classList.remove("show");
+      formWrap.setAttribute("aria-hidden", "true");
+      form.reset();
+      detailRows = [];
+      editingId = null;
+      if (siswaListEl) siswaListEl.innerHTML = '<p class="nilai-siswa-empty">Pilih kelas untuk menampilkan daftar siswa.</p>';
+      if (formTitle) formTitle.textContent = "Input Daftar Hadir";
+      submitBtn.textContent = "Simpan";
+      recomputeSummary();
+      clearErrors();
+    }
+
+    // ---------- Tabel data daftar hadir ----------
+    function formatTanggal(s) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+      return m ? `${m[3]}/${m[2]}/${m[1]}` : (s || "-");
+    }
+    function escapeHtml(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    // ---------- Filter bulan & tahun ----------
+    function getFiltered() {
+      const month = monthSel ? monthSel.value : "";
+      const year = yearSel ? yearSel.value : "";
+      if (!month && !year) return rows;
+      return rows.filter((r) => {
+        const m = /^(\d{4})-(\d{2})/.exec(String(r.tanggal || ""));
+        if (!m) return false;
+        if (year && m[1] !== year) return false;
+        if (month && m[2] !== month) return false;
+        return true;
+      });
+    }
+
+    function populateYears() {
+      if (!yearSel) return;
+      const cur = yearSel.value;
+      const years = [...new Set(
+        rows.map((r) => (/^(\d{4})/.exec(String(r.tanggal || "")) || [])[1]).filter(Boolean)
+      )].sort();
+      yearSel.innerHTML = '<option value="">Semua Tahun</option>' +
+        years.map((y) => `<option value="${y}">${y}</option>`).join("");
+      if (years.includes(cur)) yearSel.value = cur;
+    }
+
+    function loadRows() {
+      if (!tbody) return;
+      fetch("/api/jurnal")
+        .then((r) => r.json())
+        .then((d) => {
+          // Hanya entri yang berasal dari daftar hadir (memiliki detail per siswa)
+          rows = ((d && d.data) || []).filter((r) => r.detail);
+          populateYears();
+          renderRows();
+        })
+        .catch(() => {
+          tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Gagal memuat data.</td></tr>';
+        });
+    }
+
+    function renderRows() {
+      if (!tbody) return;
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Belum ada data daftar hadir.</td></tr>';
+        pager.render(0);
+        return;
+      }
+      const list = getFiltered();
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Tidak ada data pada bulan/tahun terpilih.</td></tr>';
+        pager.render(0);
+        return;
+      }
+      const view = pager.view(list, !!((monthSel && monthSel.value) || (yearSel && yearSel.value)));
+      tbody.innerHTML = view.rows.map((r, i) => `<tr>
+        <td>${view.offset + i + 1}</td>
+        <td>${escapeHtml(formatTanggal(r.tanggal))}</td>
+        <td>${escapeHtml(jamRange(r))}</td>
+        <td>${escapeHtml(r.kelas)}</td>
+        <td>${escapeHtml(r.mapel)}</td>
+        <td>${escapeHtml(r.materi || "-")}</td>
+        <td>${percentOf(r).toFixed(1)}%</td>
+        <td class="cell-actions">
+          <button class="btn-view" data-view="${r.id}" title="Lihat" aria-label="Lihat">👁️</button>
+          <button class="btn-edit" data-edit="${r.id}" title="Edit" aria-label="Edit">✏️</button>
+          <button class="btn-delete" data-del="${r.id}" title="Hapus" aria-label="Hapus">🗑️</button>
+        </td>
+      </tr>`).join("");
+      tbody.querySelectorAll("[data-view]").forEach((b) =>
+        b.addEventListener("click", () => openViewer(Number(b.dataset.view))));
+      tbody.querySelectorAll("[data-edit]").forEach((b) =>
+        b.addEventListener("click", () => openEdit(Number(b.dataset.edit))));
+      tbody.querySelectorAll("[data-del]").forEach((b) =>
+        b.addEventListener("click", () => deleteRow(Number(b.dataset.del))));
+    }
+
+    function openViewer(id) {
+      const row = rows.find((r) => r.id === id);
+      if (!row || !viewer) return;
+      document.getElementById("dhv_tanggal").textContent = formatTanggal(row.tanggal);
+      document.getElementById("dhv_jam").textContent = jamRange(row);
+      document.getElementById("dhv_kelas").textContent = row.kelas || "-";
+      document.getElementById("dhv_mapel").textContent = row.mapel || "-";
+      document.getElementById("dhv_materi").textContent = row.materi || "-";
+      document.getElementById("dhv_tugas").textContent = row.tugas || "-";
+      document.getElementById("dhv_evaluasi").textContent = row.evaluasi || "-";
+      document.getElementById("dhv_keterangan").textContent = row.keterangan || "-";
+      let detail = [];
+      try { detail = row.detail ? JSON.parse(row.detail) : []; } catch { detail = []; }
+      const body = document.getElementById("dhv_body");
+      body.innerHTML = detail.length
+        ? detail.map((d, i) => `<tr>
+            <td>${i + 1}</td>
+            <td>${escapeHtml(d.nama || "-")}</td>
+            <td><span class="chip ${STATUS_CHIP[d.status] || ""}">${STATUS_LABEL[d.status] || d.status || "-"}</span></td>
+          </tr>`).join("")
+        : '<tr><td colspan="3" class="empty-row">Tidak ada detail siswa.</td></tr>';
+      viewer.classList.add("show");
+      viewer.setAttribute("aria-hidden", "false");
+    }
+    function closeViewer() {
+      if (!viewer) return;
+      viewer.classList.remove("show");
+      viewer.setAttribute("aria-hidden", "true");
+    }
+
+    function openEdit(id) {
+      const row = rows.find((r) => r.id === id);
+      if (!row) return;
+      editingId = id;
+      form.reset();
+      clearErrors();
+      form.tanggal.value = row.tanggal || "";
+      form.jam_mulai.value = row.jam_mulai || "";
+      form.jam_selesai.value = row.jam_selesai || "";
+      form.mapel.value = row.mapel || "";
+      form.materi.value = row.materi || "";
+      form.tugas.value = row.tugas || "";
+      form.evaluasi.value = row.evaluasi || "";
+      form.keterangan.value = row.keterangan || "";
+      let savedDetail = [];
+      try { savedDetail = row.detail ? JSON.parse(row.detail) : []; } catch { savedDetail = []; }
+      loadKelas().then(() => {
+        kelasSelect.value = row.kelas || "";
+        return loadMapelMaster();
+      }).then(() => {
+        fillMapelSelect(mapelSelect, row.mapel || "");
+        fillMateriSelect(materiSelect, row.mapel || "", row.materi || "");
+        if (angkatanSelect) angkatanSelect.value = "";
+        return loadSiswaKelas(row.kelas || "", savedDetail);
+      });
+      if (formTitle) formTitle.textContent = "Edit Daftar Hadir";
+      submitBtn.textContent = "Simpan Perubahan";
+      openForm();
+    }
+
+    async function deleteRow(id) {
+      if (!confirm("Hapus data daftar hadir ini? Data di halaman Jurnal juga akan terhapus.")) return;
+      try {
+        const res = await fetch(`/api/jurnal/${id}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          closeViewer();
+          loadRows();
+          document.dispatchEvent(new Event("jurnal:reload"));
+        } else {
+          alert(data.message || "Gagal menghapus data.");
+        }
+      } catch {
+        alert("Tidak dapat terhubung ke server.");
+      }
+    }
+
+    openBtn.addEventListener("click", () => {
+      closeForm();
+      loadKelas();
+      loadMapelMaster().then(() => {
+        fillMapelSelect(mapelSelect);
+        fillMateriSelect(materiSelect, "");
+      });
+      openForm();
+    });
+    if (cancelBtn) cancelBtn.addEventListener("click", closeForm);
+    if (kelasSelect) kelasSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value));
+    if (angkatanSelect) angkatanSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value, detailRows, false));
+    if (mapelSelect) mapelSelect.addEventListener("change", () => fillMateriSelect(materiSelect, mapelSelect.value));
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      clearErrors();
+      const v = (n) => form.querySelector(`[name="${n}"]`).value.trim();
+      let ok = true;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v("tanggal"))) { setErr("tanggal", "Tanggal wajib diisi."); ok = false; }
+      if (!/^\d{2}:\d{2}$/.test(v("jam_mulai"))) { setErr("jam_mulai", "Jam mulai wajib diisi."); ok = false; }
+      if (!/^\d{2}:\d{2}$/.test(v("jam_selesai"))) { setErr("jam_selesai", "Jam selesai wajib diisi."); ok = false; }
+      else if (/^\d{2}:\d{2}$/.test(v("jam_mulai")) && v("jam_selesai") <= v("jam_mulai")) { setErr("jam_selesai", "Jam selesai harus lebih besar dari jam mulai."); ok = false; }
+      if (!v("kelas")) { setErr("kelas", "Pilih kelas."); ok = false; }
+      if (!v("angkatan")) { setErr("angkatan", "Tahun Angkatan wajib dipilih."); ok = false; }
+      if (!v("mapel")) { setErr("mapel", "Mapel wajib diisi."); ok = false; }
+      if (!v("materi")) { setErr("materi", "Materi wajib diisi."); ok = false; }
+      if (!detailRows.length) { setErr("detail", "Pilih kelas agar daftar siswa tampil."); ok = false; }
+      if (!ok) return;
+
+      const count = (code) => detailRows.filter((d) => d.status === code).length;
+      const payload = {
+        tanggal: v("tanggal"),
+        jam_mulai: v("jam_mulai"),
+        jam_selesai: v("jam_selesai"),
+        kelas: v("kelas"),
+        mapel: v("mapel"),
+        materi: v("materi"),
+        hadir: count("H"),
+        sakit: count("S"),
+        izin: count("I"),
+        alpa: count("A"),
+        tugas: v("tugas"),
+        evaluasi: v("evaluasi"),
+        keterangan: v("keterangan"),
+        detail: detailRows.map((d) => ({ siswa_id: d.siswa_id, nama: d.nama, status: d.status })),
+      };
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Menyimpan...";
+      try {
+        const res = await fetch(editingId ? `/api/jurnal/${editingId}` : "/api/jurnal", {
+          method: editingId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          closeForm();
+          loadRows();
+          // Segarkan tabel Jurnal agar perubahan langsung tampil.
+          document.dispatchEvent(new Event("jurnal:reload"));
+          return;
+        }
+        if (data.fieldErrors) Object.keys(data.fieldErrors).forEach((k) => setErr(k, data.fieldErrors[k]));
+        showFormError(data.message || "Gagal menyimpan. Coba lagi.");
+      } catch {
+        showFormError("Tidak dapat terhubung ke server.");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Simpan";
+      }
+    });
+
+    // ---------- Export Excel ----------
+    function exportExcel() {
+      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
+      const list = getFiltered();
+      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet("Daftar Hadir");
+      ws.columns = [
+        { header: "No", key: "no", width: 5 },
+        { header: "Tanggal", key: "tanggal", width: 14 },
+        { header: "Jam", key: "jam", width: 16 },
+        { header: "Kelas", key: "kelas", width: 16 },
+        { header: "Mata Pelajaran", key: "mapel", width: 22 },
+        { header: "Materi", key: "materi", width: 24 },
+        { header: "Hadir", key: "hadir", width: 8 },
+        { header: "Sakit", key: "sakit", width: 8 },
+        { header: "Izin", key: "izin", width: 8 },
+        { header: "Alpa", key: "alpa", width: 8 },
+        { header: "Kehadiran%", key: "persen", width: 12 },
+      ];
+      list.forEach((r, i) => {
+        ws.addRow({
+          no: i + 1,
+          tanggal: formatTanggal(r.tanggal),
+          jam: jamRange(r),
+          kelas: r.kelas || "",
+          mapel: r.mapel || "",
+          materi: r.materi || "",
+          hadir: Number(r.hadir || 0),
+          sakit: Number(r.sakit || 0),
+          izin: Number(r.izin || 0),
+          alpa: Number(r.alpa || 0),
+          persen: Number(percentOf(r).toFixed(1)),
+        });
+      });
+      ws.getRow(1).font = { bold: true };
+
+      const d = new Date();
+      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      wb.xlsx.writeBuffer()
+        .then((buf) => {
+          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `daftar_hadir_${stamp}.xlsx`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        })
+        .catch(() => alert("Gagal mengexport."));
+    }
+
+    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (filterReset) {
+      filterReset.addEventListener("click", () => {
+        if (monthSel) monthSel.value = "";
+        if (yearSel) yearSel.value = "";
+        pager.reset();
+        renderRows();
+      });
+    }
+    if (exportBtn) exportBtn.addEventListener("click", exportExcel);
+
+    if (viewerClose) viewerClose.addEventListener("click", closeViewer);
+    if (viewer) viewer.addEventListener("click", (e) => { if (e.target === viewer) closeViewer(); });
+
+    // Muat ulang tabel saat data diubah dari halaman Jurnal
+    document.addEventListener("daftarhadir:reload", loadRows);
+
+    loadRows();
+  }
+
   function initJurnal() {
     const modal = document.getElementById("jurnalModal");
-    const openBtn = document.getElementById("btnAddJurnal");
     const closeBtn = document.getElementById("jurnalModalClose");
     const cancelBtn = document.getElementById("jurnalCancel");
     const form = document.getElementById("jurnalForm");
@@ -2450,12 +3792,12 @@
     const tbody = document.getElementById("jurnalBody");
     const pagination = document.getElementById("jurnalPagination");
 
-    if (!modal || !openBtn || !form) return;
+    if (!modal || !form) return;
 
     let editingId = null; // null = tambah baru; angka = sedang mengedit
     let jurnalRows = [];  // cache data baris untuk tombol Edit
 
-    const PAGE_SIZE = 30;
+    const PAGE_SIZE = 50;
     let currentPage = 1;
 
     // ---------- Filter bulan & tahun ----------
@@ -2495,18 +3837,18 @@
       renderJurnalPage();
     }
 
-    if (monthSel) monthSel.addEventListener("change", applyFilter);
-    if (yearSel) yearSel.addEventListener("change", applyFilter);
+    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
+    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
     if (filterReset) {
       filterReset.addEventListener("click", function () {
         if (monthSel) monthSel.value = "";
         if (yearSel) yearSel.value = "";
+        pager.reset();
         applyFilter();
       });
     }
 
-    // ---------- Export ke Excel (.xls, SpreadsheetML 2003) ----------
-    const JURNAL_COLUMNS = ["No", "Tanggal", "Jam", "Kelas", "Mapel", "Materi", "Hadir", "Sakit", "Izin", "Alpa", "Tugas", "Evaluasi", "Keterangan"];
+    // ---------- Export ke Excel (.xlsx via ExcelJS) ----------
 
     // Rentang jam untuk tampilan tabel/export, mis. "07:00 - 08:30"
     function formatJamRange(r) {
@@ -2517,93 +3859,63 @@
     }
 
     function exportJurnal() {
+      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
       const rows = getFilteredRows(); // sesuai filter/search aktif; jika kosong, semua data
       if (!rows.length) {
         alert("Tidak ada data jurnal untuk diexport.");
         return;
       }
-      const xml = buildExcelXml(rows);
-      const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet("Jurnal");
+      ws.columns = [
+        { header: "No", key: "no", width: 5 },
+        { header: "Tanggal", key: "tanggal", width: 14 },
+        { header: "Jam", key: "jam", width: 16 },
+        { header: "Kelas", key: "kelas", width: 16 },
+        { header: "Mapel", key: "mapel", width: 22 },
+        { header: "Materi", key: "materi", width: 32 },
+        { header: "Hadir", key: "hadir", width: 8 },
+        { header: "Sakit", key: "sakit", width: 8 },
+        { header: "Izin", key: "izin", width: 8 },
+        { header: "Alpa", key: "alpa", width: 8 },
+        { header: "Tugas", key: "tugas", width: 22 },
+        { header: "Evaluasi", key: "evaluasi", width: 22 },
+        { header: "Keterangan", key: "keterangan", width: 32 },
+      ];
+      rows.forEach((r, i) => {
+        ws.addRow({
+          no: i + 1,
+          tanggal: formatTanggal(r.tanggal),
+          jam: formatJamRange(r),
+          kelas: r.kelas || "",
+          mapel: r.mapel || "",
+          materi: r.materi || "",
+          hadir: Number(r.hadir) || 0,
+          sakit: Number(r.sakit) || 0,
+          izin: Number(r.izin) || 0,
+          alpa: Number(r.alpa) || 0,
+          tugas: r.tugas || "",
+          evaluasi: r.evaluasi || "",
+          keterangan: r.keterangan || "",
+        });
+      });
+      ws.getRow(1).font = { bold: true };
+
       const d = new Date();
       const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      a.href = url;
-      a.download = `jurnal_${stamp}.xls`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }
-
-    function buildExcelXml(rows) {
-      const esc = (s) =>
-        String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-      const headers = JURNAL_COLUMNS.map(
-        (h) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${esc(h)}</Data></Cell>`
-      ).join("");
-
-      const body = rows
-        .map((r, i) => {
-          const cells = [
-            String(i + 1),
-            formatTanggal(r.tanggal),
-            formatJamRange(r),
-            r.kelas,
-            r.mapel,
-            r.materi,
-            Number(r.hadir),
-            Number(r.sakit),
-            Number(r.izin),
-            Number(r.alpa),
-            r.tugas || "",
-            r.evaluasi || "",
-            r.keterangan || "",
-          ];
-          const rowCells = cells
-            .map((c) => {
-              const isNum = typeof c === "number";
-              return `<Cell><Data ss:Type="${isNum ? "Number" : "String"}">${esc(c)}</Data></Cell>`;
-            })
-            .join("");
-          return `<Row>${rowCells}</Row>`;
+      wb.xlsx.writeBuffer()
+        .then((buf) => {
+          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `jurnal_${stamp}.xlsx`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
         })
-        .join("");
-
-      return `<?xml version="1.0"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:o="urn:schemas-microsoft-com:office:office"
- xmlns:x="urn:schemas-microsoft-com:office:excel"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:html="http://www.w3.org/TR/REC-html40">
- <DocumentProperties xmlns="urn:schemas-microsoft-com:office:office">
-  <Author>Administrasi Guru</Author>
-  <Created>${new Date().toISOString()}</Created>
- </DocumentProperties>
- <ExcelWorkbook xmlns="urn:schemas-microsoft-com:office:excel">
-  <ProtectStructure>False</ProtectStructure>
-  <ProtectWindows>False</ProtectWindows>
- </ExcelWorkbook>
- <Styles>
-  <Style ss:ID="Default" ss:Name="Normal">
-   <Alignment ss:Vertical="Top"/>
-   <Font ss:FontName="Calibri" ss:Size="11"/>
-  </Style>
-  <Style ss:ID="Header">
-   <Font ss:Bold="1"/>
-   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
-   <Interior ss:Color="#DDEBF7" ss:Pattern="Solid"/>
-  </Style>
- </Styles>
- <Worksheet ss:Name="Jurnal">
-  <Table>
-   <Row>${headers}</Row>
-   ${body}
-  </Table>
- </Worksheet>
-</Workbook>`;
+        .catch(() => alert("Gagal mengexport."));
     }
 
     if (exportBtn) {
@@ -2636,17 +3948,6 @@
       modal.setAttribute("aria-hidden", "false");
       setTimeout(() => document.getElementById("j_tanggal").focus(), 50);
     }
-
-    // Buka modal untuk TAMBAH baru
-    openBtn.addEventListener("click", function () {
-      editingId = null;
-      form.reset();
-      clearErrors();
-      hideFormError();
-      submitBtn.textContent = "Simpan";
-      loadKelasOptions(); // segarkan daftar kelas dari master data siswa
-      openModal("Tambah Jurnal");
-    });
 
     // Buka modal untuk EDIT (diisi data baris terpilih)
     function openEdit(row) {
@@ -2774,6 +4075,7 @@
           closeModal();
           if (!editingId) currentPage = 1;
           loadJurnal();
+          document.dispatchEvent(new Event("daftarhadir:reload"));
           return;
         }
 
@@ -2819,7 +4121,7 @@
       const total = rows.length;
 
       if (jurnalRows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="14" class="empty-row">Belum ada data jurnal. Klik "+ Tambah Jurnal" untuk menambah.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="14" class="empty-row">Belum ada data jurnal. Tambahkan melalui halaman Daftar Hadir.</td></tr>';
         if (pagination) pagination.innerHTML = "";
         return;
       }
@@ -2829,10 +4131,12 @@
         return;
       }
 
+      // Saat filter bulan/tahun aktif: tampilkan semua hasil tanpa paging.
+      const isFiltered = !!((monthSel && monthSel.value) || (yearSel && yearSel.value));
       let totalPages = Math.ceil(total / PAGE_SIZE);
       if (currentPage > totalPages) currentPage = totalPages;
-      const start = (currentPage - 1) * PAGE_SIZE;
-      const pageRows = rows.slice(start, start + PAGE_SIZE);
+      const start = isFiltered ? 0 : (currentPage - 1) * PAGE_SIZE;
+      const pageRows = isFiltered ? rows : rows.slice(start, start + PAGE_SIZE);
 
       tbody.innerHTML = pageRows
         .map(
@@ -2872,7 +4176,7 @@
         });
       });
 
-      renderPagination(totalPages);
+      renderPagination(isFiltered ? 0 : totalPages);
     }
 
     // Bangun tombol navigasi halaman: Sebelumnya, nomor halaman, Berikutnya
@@ -2935,6 +4239,7 @@
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
           loadJurnal();
+          document.dispatchEvent(new Event("daftarhadir:reload"));
           return;
         }
         if (res.status === 401) { location.replace("/"); return; }
@@ -2958,6 +4263,9 @@
       return `${m[3]}/${m[2]}/${m[1]}`;
     }
 
+    // Muat ulang tabel saat ada entri baru dari halaman Daftar Hadir
+    document.addEventListener("jurnal:reload", loadJurnal);
+
     loadJurnal();
   }
 
@@ -2971,6 +4279,7 @@
     const formError = document.getElementById("userFormError");
     const submitBtn = document.getElementById("userSubmit");
     const tbody = document.getElementById("userBody");
+    const pager = createPager("usersPagination", renderUsers);
 
     if (!modal || !openBtn || !form) return;
 
@@ -3124,11 +4433,13 @@
       if (!tbody) return;
       if (!userRows.length) {
         tbody.innerHTML = '<tr><td colspan="5" class="empty-row">Belum ada user. Klik "+ Tambah User" untuk menambah.</td></tr>';
+        pager.render(0);
         return;
       }
-      tbody.innerHTML = userRows
+      pager.render(userRows.length);
+      tbody.innerHTML = pager.slice(userRows)
         .map((r, i) => `<tr>
-            <td>${i + 1}</td>
+            <td>${pager.offset() + i + 1}</td>
             <td>${escapeHtml(r.name)}</td>
             <td>${escapeHtml(r.email)}</td>
             <td><span class="role-badge ${escapeHtml(r.role)}">${escapeHtml(r.role)}</span></td>
